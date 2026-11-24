@@ -1191,7 +1191,7 @@ class SequenceDatabase
               AND d.next_send <= ?
               AND d.is_active = 1
               AND d.stage IS NOT NULL
-              AND d.stage NOT IN ('complete', 'error', 'stopped', 'none', 'imported')
+              AND d.stage NOT IN ('complete', 'error', 'stopped', 'expired', 'none', 'imported')
             ORDER BY d.next_send ASC
         ");
         $stmt->execute([$now]);
@@ -1212,7 +1212,7 @@ class SequenceDatabase
             WHERE d.next_send IS NOT NULL
               AND d.is_active = 1
               AND d.stage IS NOT NULL
-              AND d.stage NOT IN ('complete', 'error', 'stopped', 'none', 'imported')
+              AND d.stage NOT IN ('complete', 'error', 'stopped', 'expired', 'none', 'imported')
         ";
         $params = [];
 
@@ -1241,7 +1241,7 @@ class SequenceDatabase
                 p.name as product_name,
                 d.status,
                 COUNT(*) as count,
-                SUM(CASE WHEN d.stage IN ('complete', 'error', 'stopped', 'deleted') THEN 0 ELSE 1 END) as active_count
+                SUM(CASE WHEN d.stage IN ('complete', 'error', 'stopped', 'expired', 'deleted') THEN 0 ELSE 1 END) as active_count
             FROM subscriber_drips d
             JOIN products p ON d.product_id = p.id
             GROUP BY d.product_id, d.status
@@ -1671,7 +1671,7 @@ class SequenceDatabase
                 WHERE product_id = ?
                   AND is_active = 1
                   AND stage IS NOT NULL
-                  AND stage NOT IN ('complete', 'stopped', 'error', 'deleted', 'none', 'imported')
+                  AND stage NOT IN ('complete', 'stopped', 'error', 'expired', 'deleted', 'none', 'imported')
             ");
             $stmt->execute([$productId]);
             $inQueue = (int)$stmt->fetchColumn();
@@ -1684,7 +1684,7 @@ class SequenceDatabase
                   AND next_send IS NOT NULL
                   AND next_send <= ?
                   AND stage IS NOT NULL
-                  AND stage NOT IN ('complete', 'stopped', 'error', 'deleted', 'none', 'imported')
+                  AND stage NOT IN ('complete', 'stopped', 'error', 'expired', 'deleted', 'none', 'imported')
             ");
             $stmt->execute([$productId, $now]);
             $dueNow = (int)$stmt->fetchColumn();
@@ -1743,7 +1743,7 @@ class SequenceDatabase
             case 'due':
                 $whereConditions[] = "d.next_send IS NOT NULL AND d.next_send != '' AND d.next_send <= ?";
                 $whereConditions[] = "d.is_active = 1";
-                $whereConditions[] = "d.stage IS NOT NULL AND d.stage != '' AND d.stage NOT IN ('complete', 'stopped', 'error', 'deleted', 'none', 'imported')";
+                $whereConditions[] = "d.stage IS NOT NULL AND d.stage != '' AND d.stage NOT IN ('complete', 'stopped', 'error', 'expired', 'deleted', 'none', 'imported')";
                 $params[] = $now;
                 break;
             case 'error':
@@ -1755,7 +1755,7 @@ class SequenceDatabase
             case 'active':
             default:
                 $whereConditions[] = "d.is_active = 1";
-                $whereConditions[] = "d.stage IS NOT NULL AND d.stage != '' AND d.stage NOT IN ('complete', 'stopped', 'error', 'deleted', 'none', 'imported')";
+                $whereConditions[] = "d.stage IS NOT NULL AND d.stage != '' AND d.stage NOT IN ('complete', 'stopped', 'error', 'expired', 'deleted', 'none', 'imported')";
                 break;
         }
 
@@ -1903,7 +1903,7 @@ class SequenceDatabase
                 WHERE product_id = ?
                   AND is_active = 1
                   AND stage IS NOT NULL
-                  AND stage NOT IN ('complete', 'stopped', 'error', 'deleted', 'none', 'imported')
+                  AND stage NOT IN ('complete', 'stopped', 'error', 'expired', 'deleted', 'none', 'imported')
             ");
             $stmt->execute([$productId]);
             $productData['total_active'] = (int)$stmt->fetchColumn();
@@ -1922,14 +1922,14 @@ class SequenceDatabase
             $stageCounts = $stmt->fetchAll();
 
             // Track terminal state counts to add at end
-            $terminalCounts = ['complete' => 0, 'stopped' => 0, 'error' => 0];
+            $terminalCounts = ['complete' => 0, 'stopped' => 0, 'expired' => 0, 'error' => 0];
 
             foreach ($stageCounts as $row) {
                 $stage = $row['stage'] ?? 'unknown';
                 $count = (int)$row['count'];
 
                 // Terminal states: track separately to add at end
-                if (in_array($stage, ['complete', 'stopped', 'error'])) {
+                if (in_array($stage, ['complete', 'stopped', 'expired', 'error'])) {
                     $terminalCounts[$stage] = $count;
                 } else {
                     $productData['funnel'][$stage] = $count;

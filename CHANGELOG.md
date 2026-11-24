@@ -6,6 +6,17 @@ All notable changes to FlowMonk are documented here, in
 
 ## [Unreleased]
 
+### Fixed
+- The drip runner no longer sends drip emails that are badly overdue (FA-28).
+  It used to send every step whose time had passed, however late, all in one
+  run, so a backlog after an outage, restore or import would have sent
+  months-old welcome emails in a single burst through an SES account on
+  probation. A step more than 14 days overdue (`DRIP_MAX_OVERDUE_DAYS`) is now
+  marked `expired` and not sent, and each run sends at most 50 drips
+  (`DRIP_MAX_SENDS_PER_RUN`); the rest go on the next run. The run summary
+  reports Expired and Deferred. Expired steps are never caught up automatically;
+  re-arming them is a deliberate change to their stage and next send.
+
 ### Security
 - Free-plugin (freelib) opt-in webhooks are now screened before a subscriber is
   created. These submissions can't be signed (the plugin code is public), so

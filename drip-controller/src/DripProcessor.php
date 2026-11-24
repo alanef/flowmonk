@@ -39,13 +39,35 @@ class DripProcessor
      */
     public function processDueDrips(): array
     {
-        $result = ['sent' => 0, 'failed' => 0, 'skipped' => 0];
+        $result = ['sent' => 0, 'failed' => 0, 'skipped' => 0, 'expired' => 0, 'deferred' => 0];
 
         // Get all due drips from SQLite
         $dueDrips = $this->db->getDueDrips();
         $this->logger->info("Found " . count($dueDrips) . " due drips to process");
 
+        // FA-28: a step this late is no longer timely; never send it. Catch-up is a
+        // deliberate re-arm (set stage and next_send back), never automatic.
+        $maxOverdueDays = self::envInt('DRIP_MAX_OVERDUE_DAYS', 14);
+        $maxSends = self::envInt('DRIP_MAX_SENDS_PER_RUN', 50);
+        $expireBefore = (new DateTime('now', new DateTimeZone('UTC')))->modify("-$maxOverdueDays days");
+
         foreach ($dueDrips as $drip) {
+            $nextSend = new DateTime($drip['next_send']);
+            if ($nextSend < $expireBefore) {
+                $result['expired']++;
+                $this->logger->warn("[{$drip['email']}] Expiring product {$drip['product_id']} {$drip['stage']}: due {$drip['next_send']}, over $maxOverdueDays days overdue" . ($this->dryRun ? ' [DRY RUN]' : ''));
+                if (!$this->dryRun) {
+                    $this->db->updateDrip((int)$drip['id'], ['stage' => 'expired', 'next_send' => null]);
+                }
+                continue;
+            }
+
+            // Cap sends per run; the rest stay due for the next run
+            if ($result['sent'] >= $maxSends) {
+                $result['deferred']++;
+                continue;
+            }
+
             $processResult = $this->processDrip($drip);
 
             switch ($processResult) {
@@ -63,7 +85,17 @@ class DripProcessor
             $this->client->delay(100);
         }
 
+        if ($result['deferred'] > 0) {
+            $this->logger->info("Send cap of $maxSends reached; {$result['deferred']} due drips deferred to the next run");
+        }
+
         return $result;
+    }
+
+    private static function envInt(string $name, int $default): int
+    {
+        $v = getenv($name);
+        return ($v !== false && ctype_digit($v)) ? (int)$v : $default;
     }
 
     /**

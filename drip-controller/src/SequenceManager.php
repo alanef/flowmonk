@@ -204,7 +204,7 @@ class SequenceManager
      */
     public function isInactiveStage(string $stage): bool
     {
-        return in_array($stage, ['complete', 'stopped', 'error', 'none', 'imported', '']);
+        return in_array($stage, ['complete', 'stopped', 'expired', 'error', 'none', 'imported', '']);
     }
 
     /**

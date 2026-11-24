@@ -199,16 +199,20 @@ try {
         $totals['sent'] = $result['sent'];
         $totals['failed'] = $result['failed'];
         $totals['skipped'] = $result['skipped'];
+        $totals['expired'] = $result['expired'];
+        $totals['deferred'] = $result['deferred'];
         $totals['processed'] = $result['sent'] + $result['failed'] + $result['skipped'];
     }
 
     // Log summary
     $logger->info(sprintf(
-        "Drip runner completed. Processed: %d, Sent: %d, Failed: %d, Skipped: %d",
+        "Drip runner completed. Processed: %d, Sent: %d, Failed: %d, Skipped: %d, Expired: %d, Deferred: %d",
         $totals['processed'],
         $totals['sent'],
         $totals['failed'],
-        $totals['skipped']
+        $totals['skipped'],
+        $totals['expired'] ?? 0,
+        $totals['deferred'] ?? 0
     ));
 
     // Process dunning for double opt-in subscribers

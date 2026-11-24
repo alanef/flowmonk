@@ -92,6 +92,9 @@ Drip stage meanings:
 - `stopped`: Unsubscribed or blocklisted in Listmonk
 - `error`: Max send failures reached (3 attempts)
 - `deleted`: Subscriber was deleted from Listmonk (404 on lookup)
+- `expired`: Step was more than `DRIP_MAX_OVERDUE_DAYS` (default 14) overdue and was not sent (FA-28). Never re-armed automatically; catch-up is a deliberate reset of `stage` and `next_send`
+
+Each run sends at most `DRIP_MAX_SENDS_PER_RUN` (default 50) drips; the rest stay due for the next run. Guard tests: `php drip-controller/tests/drip-overdue-guard-test.php`.
 
 Global dunning tracking:
 - `doi_stage`: Dunning stage (`dunning_1` through `dunning_blocklist`)
@@ -188,7 +191,7 @@ Cron jobs in Docker containers do NOT inherit environment variables.
 
 The drip-controller's `entrypoint.sh` exports env vars to `/etc/environment`. If adding new env vars that the cron job needs, ensure they're captured in the grep pattern:
 ```bash
-printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_)' > /etc/environment
+printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_|DRIP_)' > /etc/environment
 ```
 
 busybox crond also passes its own environment to jobs, so `FREEMIUS_TOKEN_*` and
