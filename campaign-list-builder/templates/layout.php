@@ -82,6 +82,7 @@
             <ul class="nav-links" :class="{ 'open': navOpen }" @click="navOpen = false">
                 <li><a href="/">Query Builder</a></li>
                 <li><a href="/manage">Manage Lists</a></li>
+                <li><a href="/segments">Segments</a></li>
                 <li><a href="/drip">Drip Config</a></li>
                 <li><a href="/queue">Drip Queue</a></li>
                 <li><a href="/stats">Drip Stats</a></li>

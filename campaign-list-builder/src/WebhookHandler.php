@@ -74,8 +74,9 @@ class WebhookHandler
         $productType = $product['type'] ?? 'freemius';
 
         if ($productType === 'freemius') {
-            // HMAC verification required
-            $secret = $product['hmac_secret'] ?? '';
+            // HMAC verification required. FA-27: the secret lives in FREEMIUS_HMAC_{id};
+            // the products table copy is a fallback until every product has moved
+            $secret = getenv("FREEMIUS_HMAC_$productId") ?: ($product['hmac_secret'] ?? '');
 
             if (empty($secret)) {
                 $this->log('error', "No HMAC secret configured for freemius product $productId");
@@ -109,6 +110,18 @@ class WebhookHandler
 
         // Webhook verified - transform payload
         $this->log('info', "Webhook verified: product=$productId, type=$productType, event=$eventType");
+
+        // FA-27: licence history. Failures are logged, never allowed to fail the webhook
+        if (!$isFreelib && !$this->dryRun) {
+            try {
+                require_once __DIR__ . '/../shared/LicenceHistory.php';
+                if ((new LicenceHistory($this->db))->applyWebhook((string)$productId, $data)) {
+                    $this->log('info', "Licence history updated: product=$productId, event=$eventType");
+                }
+            } catch (Throwable $e) {
+                $this->log('error', "Licence history update failed: product=$productId, event=$eventType: " . $e->getMessage());
+            }
+        }
 
         // Check if webhook has user data with email - skip if not
         $user = $data['objects']['user'] ?? null;

@@ -126,6 +126,38 @@ opt-in.
 - Shared inboxes (info@, contact@, ...) get no reminders: stage `dunning_quiet`, blocklisted at day 21
 - Every dunning step is recorded in `dunning_events` (stage = next step due at the time)
 
+### Licence History and Segments (FA-27)
+
+- `drip-controller/licence-sync.php` runs nightly (03:15 UTC): pages Freemius
+  licences, subscriptions, payments, trials, users and installs into SQLite
+  (`freemius_*` tables), rolls them up into `licence_history` (one row per user
+  per product), snapshots the product list into `product_list_members` and links
+  each member to a Freemius user (`matched_user_id`: the `freemius_user_id`
+  attribute, else the same email), then reconciles active licence holders with
+  Listmonk (`LicenceReconciler`).
+- Webhooks update the same tables through `LicenceHistory::applyWebhook()`; the
+  sync and webhooks share `LicenceHistory::recompute()`, so they can't disagree.
+- The nightly cron runs the reconcile with `--apply`; by hand it is report-only
+  unless `--apply` or `LICENCE_RECONCILE_APPLY=true`, and
+  `LICENCE_RECONCILE_APPLY=false` forces report-only even in the cron. Blocklisting
+  is capped per run (`LICENCE_BLOCKLIST_CAP`, default 20; over it, none applied) and
+  each blocklisting is recorded in `licence_reconcile_actions` with its reason.
+  It never deletes or unsubscribes. Guard tests:
+  `php drip-controller/tests/licence-reconciler-test.php`.
+- Secrets come from env, never the products table or the API:
+  `FREEMIUS_TOKEN_{product_id}` (API token) and `FREEMIUS_HMAC_{product_id}`
+  (webhook secret = product secret key; the `hmac_secret` column is a fallback).
+  The product bearer token reads licences, users and installs; no developer key. Never store licence
+  keys (`secret_key` in Freemius objects) or log tokens.
+- Freemius pages can be short before the end of a collection: page until empty.
+- Segments page (`/segments`, `Segments` class): counts by licence history and
+  plan; seeded A/B samples. Hold-outs live only in `segment_sample_members`.
+  Optional "still using" filter: an active, not uninstalled install whose
+  `last_seen_at` is within N days. Freemius only sees sites that opted in to
+  tracking.
+- Marketing consent for segments: Freemius consent from `freemius_users` where
+  known, else the Listmonk `marketing_allowed` attribute.
+
 ## Common Mistakes to Avoid
 
 ### File Permissions
@@ -156,8 +188,11 @@ Cron jobs in Docker containers do NOT inherit environment variables.
 
 The drip-controller's `entrypoint.sh` exports env vars to `/etc/environment`. If adding new env vars that the cron job needs, ensure they're captured in the grep pattern:
 ```bash
-printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_)' > /etc/environment
+printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_)' > /etc/environment
 ```
+
+busybox crond also passes its own environment to jobs, so `FREEMIUS_TOKEN_*` and
+`FREEMIUS_HMAC_*` reach `licence-sync.php` without being written to that file.
 
 ## Plugin IDs
 

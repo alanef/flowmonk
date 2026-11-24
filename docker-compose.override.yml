@@ -17,3 +17,4 @@ services:
       - ./drip-controller/config:/app/config
       - ./drip-controller/drip-runner.php:/app/drip-runner.php
       - ./drip-controller/migrate-to-sqlite.php:/app/migrate-to-sqlite.php
+      - ./drip-controller/licence-sync.php:/app/licence-sync.php

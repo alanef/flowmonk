@@ -222,11 +222,224 @@ class SequenceDatabase
         ");
         $this->db->exec("CREATE INDEX IF NOT EXISTS idx_dunning_events_event ON dunning_events(event, stage)");
 
+        $this->initializeLicenceTables();
+
         // Seed default data if tables are empty
         $count = $this->db->query("SELECT COUNT(*) FROM products")->fetchColumn();
         if ($count == 0) {
             $this->seedDefaultData();
         }
+    }
+
+    /**
+     * FA-27: Freemius licence history, product list snapshots and segment samples.
+     * Raw Freemius records are kept so licence_history can always be recomputed.
+     * Licence keys (secret_key) are never stored.
+     */
+    private function initializeLicenceTables(): void
+    {
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS freemius_users (
+                freemius_user_id INTEGER PRIMARY KEY,
+                email TEXT,
+                first_name TEXT,
+                last_name TEXT,
+                is_marketing_allowed INTEGER,
+                fetched_at TEXT
+            )
+        ");
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS freemius_plans (
+                plan_id INTEGER PRIMARY KEY,
+                product_id TEXT NOT NULL,
+                name TEXT,
+                title TEXT
+            )
+        ");
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS freemius_licenses (
+                license_id INTEGER PRIMARY KEY,
+                product_id TEXT NOT NULL,
+                freemius_user_id INTEGER NOT NULL,
+                plan_id INTEGER,
+                pricing_id INTEGER,
+                quota INTEGER,
+                expiration TEXT,
+                is_cancelled INTEGER NOT NULL DEFAULT 0,
+                created TEXT,
+                updated TEXT,
+                synced_at TEXT
+            )
+        ");
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS freemius_subscriptions (
+                subscription_id INTEGER PRIMARY KEY,
+                product_id TEXT NOT NULL,
+                freemius_user_id INTEGER NOT NULL,
+                license_id INTEGER,
+                plan_id INTEGER,
+                billing_cycle INTEGER,
+                created TEXT,
+                canceled_at TEXT,
+                next_payment TEXT,
+                synced_at TEXT
+            )
+        ");
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS freemius_payments (
+                payment_id INTEGER PRIMARY KEY,
+                product_id TEXT NOT NULL,
+                freemius_user_id INTEGER NOT NULL,
+                license_id INTEGER,
+                subscription_id INTEGER,
+                type TEXT,
+                is_renewal INTEGER NOT NULL DEFAULT 0,
+                gross REAL,
+                created TEXT
+            )
+        ");
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS freemius_trials (
+                trial_id INTEGER PRIMARY KEY,
+                product_id TEXT NOT NULL,
+                freemius_user_id INTEGER NOT NULL,
+                license_id INTEGER,
+                created TEXT,
+                trial_ends_at TEXT,
+                canceled_at TEXT,
+                converted_at TEXT
+            )
+        ");
+
+        // Rolled-up state per user per product, recomputed from the tables above.
+        // status: never | active | expired | cancelled
+        // billing: renewing | lifetime | non_renewing (active only)
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS licence_history (
+                freemius_user_id INTEGER NOT NULL,
+                product_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                current_plan_id INTEGER,
+                billing TEXT,
+                billing_cycle INTEGER,
+                first_licensed_at TEXT,
+                current_expires_at TEXT,
+                ended_at TEXT,
+                days_licensed_total INTEGER DEFAULT 0,
+                days_licensed_current INTEGER DEFAULT 0,
+                renewal_count INTEGER DEFAULT 0,
+                last_payment_at TEXT,
+                trialled INTEGER DEFAULT 0,
+                trial_converted INTEGER DEFAULT 0,
+                updated_at TEXT,
+                PRIMARY KEY (freemius_user_id, product_id)
+            )
+        ");
+
+        // Snapshot of each product list's members, refreshed by the nightly sync,
+        // so segments can be counted without paging Listmonk on every page load
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS product_list_members (
+                product_id TEXT NOT NULL,
+                listmonk_id INTEGER NOT NULL,
+                email TEXT,
+                freemius_user_id INTEGER,
+                matched_user_id INTEGER,
+                subscriber_status TEXT,
+                list_status TEXT,
+                marketing_allowed INTEGER,
+                synced_at TEXT,
+                PRIMARY KEY (product_id, listmonk_id)
+            )
+        ");
+
+        // Sites running the product, for "still using it" filters. No site URL or keys.
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS freemius_installs (
+                install_id INTEGER PRIMARY KEY,
+                product_id TEXT NOT NULL,
+                freemius_user_id INTEGER NOT NULL,
+                is_active INTEGER NOT NULL,
+                is_uninstalled INTEGER NOT NULL,
+                is_premium INTEGER,
+                version TEXT,
+                last_seen_at TEXT,
+                created TEXT,
+                synced_at TEXT
+            )
+        ");
+
+        // FA-27: what the nightly reconcile blocklisted, and why (the per-address report)
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS licence_reconcile_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id TEXT NOT NULL,
+                listmonk_id INTEGER NOT NULL,
+                email TEXT,
+                action TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        ");
+
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS licence_sync_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                cursor_offset INTEGER DEFAULT 0,
+                status TEXT NOT NULL,
+                started_at TEXT,
+                finished_at TEXT,
+                totals_json TEXT
+            )
+        ");
+
+        // A/B samples: groups are created as Listmonk lists; the hold-out exists
+        // only here, so it can never be mailed by mistake
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS segment_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id TEXT NOT NULL,
+                segment TEXT NOT NULL,
+                plan_id INTEGER,
+                name TEXT NOT NULL,
+                seed INTEGER NOT NULL,
+                group_count INTEGER NOT NULL,
+                group_size INTEGER NOT NULL,
+                holdout_size INTEGER NOT NULL,
+                seen_days INTEGER,
+                pool_size INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        ");
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS segment_sample_members (
+                sample_id INTEGER NOT NULL,
+                group_label TEXT NOT NULL,
+                listmonk_id INTEGER NOT NULL,
+                listmonk_list_id INTEGER,
+                PRIMARY KEY (sample_id, listmonk_id)
+            )
+        ");
+
+        $this->db->exec("CREATE INDEX IF NOT EXISTS idx_freemius_licenses_user ON freemius_licenses(freemius_user_id, product_id)");
+        $this->db->exec("CREATE INDEX IF NOT EXISTS idx_freemius_subscriptions_user ON freemius_subscriptions(freemius_user_id, product_id)");
+        $this->db->exec("CREATE INDEX IF NOT EXISTS idx_freemius_payments_user ON freemius_payments(freemius_user_id, product_id)");
+        $this->db->exec("CREATE INDEX IF NOT EXISTS idx_freemius_trials_user ON freemius_trials(freemius_user_id, product_id)");
+        $this->db->exec("CREATE INDEX IF NOT EXISTS idx_licence_history_status ON licence_history(product_id, status, billing)");
+        $this->db->exec("CREATE INDEX IF NOT EXISTS idx_product_list_members_user ON product_list_members(freemius_user_id)");
+        $this->db->exec("CREATE INDEX IF NOT EXISTS idx_product_list_members_matched ON product_list_members(matched_user_id)");
+        $this->db->exec("CREATE INDEX IF NOT EXISTS idx_freemius_users_email ON freemius_users(email)");
+        $this->db->exec("CREATE INDEX IF NOT EXISTS idx_freemius_installs_user ON freemius_installs(freemius_user_id, product_id)");
+    }
+
+    /**
+     * Underlying connection, for FA-27 classes that keep their own SQL
+     */
+    public function getPdo(): PDO
+    {
+        return $this->db;
     }
 
     /**
@@ -398,7 +611,7 @@ class SequenceDatabase
                 list_id = excluded.list_id,
                 enabled = excluded.enabled,
                 type = excluded.type,
-                hmac_secret = excluded.hmac_secret
+                hmac_secret = COALESCE(NULLIF(excluded.hmac_secret, ''), products.hmac_secret)
         ");
         return $stmt->execute([$id, $name, $listId, $enabled ? 1 : 0, $type, $hmacSecret]);
     }

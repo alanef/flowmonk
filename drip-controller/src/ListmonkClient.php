@@ -113,6 +113,31 @@ class ListmonkClient
     }
 
     /**
+     * One page of a list's members (any subscription status)
+     */
+    public function getListMembersPage(int $listId, int $page = 1, int $perPage = 1000): array
+    {
+        $params = http_build_query(['list_id' => $listId, 'page' => $page, 'per_page' => $perPage]);
+        return $this->request('GET', "subscribers?$params")['data'] ?? [];
+    }
+
+    /**
+     * Create a subscriber. Subscriptions start unconfirmed (preconfirm off), so on
+     * a single opt-in list no confirmation email is sent.
+     */
+    public function createSubscriber(string $email, string $name, array $attribs, array $listIds): array
+    {
+        return $this->request('POST', 'subscribers', [
+            'email' => $email,
+            'name' => $name,
+            'status' => 'enabled',
+            'attribs' => $attribs,
+            'lists' => $listIds,
+            'preconfirm_subscriptions' => false
+        ])['data'] ?? [];
+    }
+
+    /**
      * Get a single subscriber by ID
      */
     public function getSubscriber(int $id): array

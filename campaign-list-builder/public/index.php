@@ -121,6 +121,10 @@ try {
             renderPage('subscriber-audit');
             break;
 
+        case '/segments':
+            renderPage('segments');
+            break;
+
         default:
             http_response_code(404);
             echo 'Page not found';
@@ -134,6 +138,27 @@ try {
         http_response_code(500);
         echo 'An error occurred: ' . htmlspecialchars($e->getMessage());
     }
+}
+
+/**
+ * Optional "seen within N days" usage filter for segments; blank means any
+ */
+function seenDays($value): ?int
+{
+    return ($value === null || $value === '') ? null : (int)$value;
+}
+
+/**
+ * Products without their secrets. Only whether each one is configured leaves the server.
+ */
+function publicProducts(array $products): array
+{
+    return array_map(function ($p) {
+        $p['has_hmac_secret'] = (getenv('FREEMIUS_HMAC_' . $p['id']) ?: ($p['hmac_secret'] ?? '')) !== '';
+        $p['has_api_token'] = (getenv('FREEMIUS_TOKEN_' . $p['id']) ?: '') !== '';
+        unset($p['hmac_secret']);
+        return $p;
+    }, $products);
 }
 
 /**
@@ -282,7 +307,7 @@ function handleApi(string $uri, string $method): void
         // Get all products
         case $endpoint === 'drip/products' && $method === 'GET':
             $seqDb = new SequenceDatabase();
-            echo json_encode(['data' => $seqDb->getProducts()]);
+            echo json_encode(['data' => publicProducts($seqDb->getProducts())]);
             break;
 
         // Add/update product
@@ -1121,10 +1146,66 @@ function handleApi(string $uri, string $method): void
         // Segment Builder API Endpoints (Campaign List Builder)
         // =====================================================================
 
+        // FA-27: licence segments for a product's list
+        case $endpoint === 'segments' && $method === 'GET':
+            require_once __DIR__ . '/../src/Segments.php';
+            require_once __DIR__ . '/../shared/LicenceHistory.php';
+            $seqDb = new SequenceDatabase();
+            $productId = (string)($_GET['product_id'] ?? '');
+            $product = $seqDb->getProductById($productId);
+            if (!$product || ($product['type'] ?? 'freemius') !== 'freemius') {
+                http_response_code(400);
+                echo json_encode(['error' => 'Unknown Freemius product']);
+                break;
+            }
+            $segments = new Segments($seqDb, $listmonk);
+            $licenceHistory = new LicenceHistory($seqDb);
+            $runs = $licenceHistory->lastRuns($productId, 1);
+            echo json_encode([
+                'product' => publicProducts([$product])[0],
+                'counts' => $segments->counts($productId, seenDays($_GET['seen_days'] ?? null)),
+                'samples' => $segments->samples($productId),
+                'last_sync' => $runs[0] ?? null,
+                'reconcile_actions' => $licenceHistory->recentReconcileActions($productId),
+            ]);
+            break;
+
+        // FA-27: draw A/B groups plus a hold-out from a segment
+        case $endpoint === 'segments/sample' && $method === 'POST':
+            require_once __DIR__ . '/../src/Segments.php';
+            $input = json_decode(file_get_contents('php://input'), true) ?? [];
+            $seqDb = new SequenceDatabase();
+            $productId = (string)($input['product_id'] ?? '');
+            $product = $seqDb->getProductById($productId);
+            if (!$product || empty($product['list_id'])) {
+                http_response_code(400);
+                echo json_encode(['error' => 'Product has no list']);
+                break;
+            }
+            try {
+                $result = (new Segments($seqDb, $listmonk))->createSample(
+                    $productId,
+                    (int)$product['list_id'],
+                    (string)($input['segment'] ?? ''),
+                    isset($input['plan_id']) && $input['plan_id'] !== '' ? (int)$input['plan_id'] : null,
+                    (string)($input['name'] ?? ''),
+                    (int)($input['groups'] ?? 2),
+                    (int)($input['group_size'] ?? 0),
+                    (int)($input['holdout'] ?? 0),
+                    isset($input['seed']) && $input['seed'] !== '' ? (int)$input['seed'] : null,
+                    seenDays($input['seen_days'] ?? null)
+                );
+                echo json_encode(['success' => true] + $result);
+            } catch (InvalidArgumentException | RuntimeException $e) {
+                http_response_code(400);
+                echo json_encode(['error' => $e->getMessage()]);
+            }
+            break;
+
         // Get products (alias for drip/products for segment builder)
         case $endpoint === 'products' && $method === 'GET':
             $seqDb = new SequenceDatabase();
-            echo json_encode(['data' => $seqDb->getProducts()]);
+            echo json_encode(['data' => publicProducts($seqDb->getProducts())]);
             break;
 
         // Get segment options (distinct statuses and stages from SQLite)

@@ -1,0 +1,15 @@
+{
+  "issue": "FA-27",
+  "date": "2026-11-24",
+  "scanner": "manual review + grep of diff and new files",
+  "secrets_found": 0,
+  "customer_data_found": 0,
+  "findings": [],
+  "notes": [
+    "Freemius API token and webhook secret read from env only; never logged.",
+    "Licence keys (secret_key) are dropped before storage.",
+    "Reconcile writes to Listmonk are blocklist, add (consent true, single opt-in lists only) and freemius_user_id backfill; no delete or unsubscribe path.",
+    "Blocklisting capped at 20 per run; over the cap nothing is applied.",
+    "licence_reconcile_actions stores subscriber emails in the FlowMonk SQLite database, which already holds Freemius user emails; shown only behind the web UI login."
+  ]
+}
