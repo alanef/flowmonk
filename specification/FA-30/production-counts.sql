@@ -56,3 +56,13 @@ WHERE d.product_id IN ('5065', '1330', '5623')
   AND (d.stage LIKE 'trial\_%' ESCAPE '\' OR d.stage IN ('complete', 'expired'))
 GROUP BY d.product_id, d.stage
 ORDER BY d.product_id, d.stage;
+
+-- Q3. FA-28: rows the first drip run after deploy will expire (more than 14 days overdue), all sequences
+SELECT d.product_id, d.status,
+       COUNT(*) AS will_expire
+FROM subscriber_drips d
+WHERE d.next_send IS NOT NULL
+  AND julianday(d.next_send) < julianday('now', '-14 days')
+  AND d.stage NOT IN ('complete', 'error', 'stopped', 'expired', 'deleted', 'none', 'imported')
+GROUP BY d.product_id, d.status
+ORDER BY d.product_id, d.status;
