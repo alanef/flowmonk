@@ -1,0 +1,27 @@
+{
+  "issue_id": "FA-28",
+  "scan_date": "2026-12-07",
+  "scanned_by": "AI Assistant",
+  "commit_range_covered": "a21d71f..a21d71f",
+  "files_analyzed": [".env.example", "drip-controller/drip-runner.php", "drip-controller/entrypoint.sh", "drip-controller/src/DripProcessor.php", "drip-controller/src/SequenceManager.php", "shared/src/SequenceDatabase.php"],
+  "findings": [
+    {
+      "severity": "Info",
+      "category": "A05: Security Misconfiguration",
+      "file": "drip-controller/entrypoint.sh",
+      "description": "The cron env pattern now also exports DRIP_* to /etc/environment. Only two integer settings use the prefix; no secret is named DRIP_*.",
+      "recommendation": "Keep secrets off the DRIP_, LICENCE_ and TRIAL_ prefixes (FREEMIUS_* reach cron through busybox crond, not the file)."
+    }
+  ],
+  "notes": [
+    "Env values are parsed with ctype_digit and fall back to defaults, so a bad value cannot reach the DateTime modifier.",
+    "SQL changes add a literal 'expired' to existing NOT IN lists; no new input reaches SQL.",
+    "Expiry writes only stage and next_send on the drip row; no Listmonk writes (same instrument and control as FA-30: zero hits).",
+    "Logs follow the existing [$email] pattern; no tokens or keys."
+  ],
+  "unvalidated_sweeps": ["SQL interpolation and secrets-in-logs: no prior fix of either class in this repo, so no control: UNVALIDATED."],
+  "dependencies": "No changes.",
+  "summary": { "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 1, "total": 1 },
+  "recommendation": "PASS",
+  "blocking_issues": []
+}
