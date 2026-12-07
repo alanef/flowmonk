@@ -1,75 +1,166 @@
 # FA-27 + FA-28 + FA-30 deploy runbook
 
-Code: FlowMonk `develop` at c613bf4 or later. There are four gates, and each needs Alan's go
-before it starts. All query output is counts and settings only. Copy no rows that name a person.
+Code: FlowMonk `develop` at c613bf4 or later. Production now runs image tag **4826dc5**.
 
-Placeholders: `$DC` is the drip-controller container and `$CLB` is the campaign-list-builder
-container (find them with `docker ps` on the Coolify host). The DB is `/data/drip-config.db`.
-Read-only SQL: `docker exec -i $DC sqlite3 -readonly -header -column /data/drip-config.db`
-(sqlite3 is in the drip-controller image).
+## Rules for the whole runbook
 
-## Gate 1: Q1 and Q1b, read-only (current code, nothing deployed)
+- There are four gates. Each needs its own go from Alan, given one at a time.
+- Query output is counts and sequence settings only. Copy no row that names a person.
+- **Coolify only** for env vars, deploys and restarts, Listmonk included. No `docker restart`
+  and no compose by hand. `docker exec` is used only to run the read-only queries, the backups
+  and the two PHP scripts below.
+- Both services are one compose app: one Coolify resource, one tag. A deploy or restart brings up
+  campaign-list-builder and drip-controller together. They share the `shared-data` volume (the DB
+  is `/data/drip-config.db` in drip-controller).
+- **The container user.** drip-controller has no `USER`; busybox crond runs its jobs as root.
+  `docker exec` without `-u` runs as that same user, so the scripts below act exactly as the
+  15-minute cron does.
+  - The DB keeps SQLite's default rollback journal: `-journal` files are created and deleted
+    within each write, so nothing new stays behind.
+  - The only files these steps leave in `/data` are the two backups. They are made in
+    drip-controller as root, and nothing else needs to write them.
+  - Never exec into campaign-list-builder for these steps.
+- `$DC` is the drip-controller container: Coolify > the app > drip-controller, or `docker ps` on
+  the host.
+- Read-only SQL: `docker exec -i $DC sqlite3 -readonly -header -column /data/drip-config.db < FILE`
+  (sqlite3 is in the image).
 
-    sed -n '1,25p' specification/FA-30/production-counts.sql | docker exec -i $DC sqlite3 -readonly -header -column /data/drip-config.db
+## Gate 1: Q1, Q1b and Q1c, read-only (done 7 Dec except Q1c)
 
-- **Q1:** the live trial delays for 5065, DEE and QPP. If 5065 reads 0/3/14/27/30, the delays are
-  written as days from the start and Gate 3 is needed. If they are already gaps, Gate 3 is a no-op.
-- **Q1b:** trial drips queued now, by step.
+    docker exec -i $DC sqlite3 -readonly -header -column /data/drip-config.db < specification/FA-30/gate1-counts.sql
 
-## Gate 2: deploy (in this order)
+- **Result:** all three products' trial delays are cumulative (5065 0/3/14/27/30; 1330 and
+  5623 0/3/7/11/13), so Gate 3 covers all three.
+- **Q1c** (new) splits the due-but-unsent trial rows by likely cause. Run it before Gate 2;
+  see "Stuck trial_1 rows" below.
 
-1. **Coolify env on drip-controller, before anything starts:**
+## Gate 2: backup, then deploy
+
+1. **Back up the DB inside the volume** (a consistent copy, even while cron is writing):
+
+       docker exec $DC sqlite3 /data/drip-config.db ".backup /data/drip-config.pre-gate2.db"
+       docker exec $DC sqlite3 -readonly /data/drip-config.pre-gate2.db "PRAGMA integrity_check; SELECT COUNT(*) FROM subscriber_drips;"
+
+   Expect `ok` and a row count. The copy is customer data: it stays in the volume, never on the
+   host or a laptop, and is deleted at the end (see Clean-up).
+2. **Set env vars in Coolify** (app level is fine; campaign-list-builder reads neither):
+   - `DRY_RUN=true`: the drip runner and dunning send nothing while we look. Free and premium
+     drips pause too. FA-28 expires anything more than 14 days late, so a short pause causes no
+     burst.
    - `LICENCE_RECONCILE_APPLY=false`: the nightly licence-sync cron runs with `--apply`, and this
-     forces it to report-only, so no Listmonk blocklisting happens until Alan has seen a report.
-   - `DRY_RUN=true`: the drip runner and dunning send nothing and write nothing while we look.
-     Free and premium drips also pause; FA-28 expires anything more than 14 days late, so
-     a short pause causes no burst.
-   - Leave `TRIAL_STEP_GRACE_HOURS` and `DRIP_*` unset; the defaults are 24h, 14 days and 50 per run.
-2. **Deploy campaign-list-builder.** The FA-27 tables are created and the webhook starts recording licences.
-3. **Check Listmonk responds.** Restart it if not (known Coolify issue, FlowMonk CLAUDE.md).
-4. **Deploy drip-controller.** With DRY_RUN on, the 15-minute runs only log what they would do.
+     forces it to report-only. No Listmonk blocklisting happens until Alan has seen a report.
+   - Leave `WEBHOOK_DRY_RUN=false`, so webhooks keep recording licences.
+   - Leave `TRIAL_STEP_GRACE_HOURS`, `TRIAL_CONVERT_RECENT_DAYS` and `DRIP_*` unset; the defaults
+     are 24h, 14 days, 14 days and 50 per run.
+3. **Deploy the app in Coolify** at c613bf4 or later. Both services come up together. The FA-27
+   tables are created when they start.
+4. **Check Listmonk responds** (known: it can crash when campaign-list-builder redeploys). If it
+   doesn't, restart Listmonk in Coolify.
 5. **Fill FA-27's tables once, report-only:**
 
        docker exec $DC php /app/licence-sync.php
 
-   It writes the Freemius snapshot into SQLite and only reports the Listmonk reconcile.
-6. **Run Q2, Q2b and Q3 read-only:**
+   It writes the Freemius snapshot into SQLite and only reports the Listmonk reconcile. Output:
+   counts.
+6. **Run Q2, Q2b and Q3, read-only:**
 
-       sed -n '26,$p' specification/FA-30/production-counts.sql | docker exec -i $DC sqlite3 -readonly -header -column /data/drip-config.db
+       docker exec -i $DC sqlite3 -readonly -header -column /data/drip-config.db < specification/FA-30/gate2-counts.sql
 
    - Q2: payers still queued for trial steps.
    - Q2b: payers left on a finished trial path.
-   - Q3: the rows the first live run will expire under FA-28.
-7. **Look at the 5065 trial sequence in the editor.** Check that the new "Day from start" column renders.
-   This is the UI check /tk-verify couldn't do.
+   - Q3: rows the first live run will expire under FA-28.
+7. **Open the 5065 trial sequence in the editor** and check that the "Day from start" column
+   renders. /tk-verify couldn't do this check, because the editor only runs in production.
 
 ## Gate 3: the sequence delays (data change in the editor)
 
-For each product Q1 showed with cumulative days, edit each trial step's delay to the gap from
-the previous step. For 5065: 0, 3, 11, 13, 3. Then confirm "Day from start" reads 0/3/14/27/30.
-This must happen before Gate 4, because the re-anchoring reads these delays.
+Change each trial step's delay to its gap from the previous step. Then check that the "Day from
+start" column shows the days the emails were written for.
 
-## Gate 4: trial-convert --apply, then live
+| Product | Now (cumulative) | Set to (gaps) | Day from start should read |
+|---|---|---|---|
+| 5065 | 0 / 3 / 14 / 27 / 30 | 0 / 3 / 11 / 13 / 3 | 0 / 3 / 14 / 27 / 30 |
+| 1330 | 0 / 3 / 7 / 11 / 13 | 0 / 3 / 4 / 4 / 2 | 0 / 3 / 7 / 11 / 13 |
+| 5623 | 0 / 3 / 7 / 11 / 13 | 0 / 3 / 4 / 4 / 2 | 0 / 3 / 7 / 11 / 13 |
 
-1. Report first (changes nothing):
+Edit trial steps only; free and premium sequences keep their gaps. This must happen before
+Gate 4, because the re-anchoring reads these delays.
+
+## Gate 4: second backup, trial-convert --apply, then live
+
+1. **Back up again:**
+
+       docker exec $DC sqlite3 /data/drip-config.db ".backup /data/drip-config.pre-convert.db"
+       docker exec $DC sqlite3 -readonly /data/drip-config.pre-convert.db "PRAGMA integrity_check;"
+
+2. **Report first** (changes nothing):
 
        docker exec $DC php /app/trial-convert.php
 
-   It prints counts: converted_to_premium_1 (paid in the last 14 days, gets the premium
-   welcome), converted_no_email, reanchored, already_anchored, trial_skipped and trial_expired.
-2. On Alan's go: `docker exec $DC php /app/trial-convert.php --apply`
-3. **Set `DRY_RUN=false` on drip-controller and restart it.** At that point sends resume:
-   - at most 50 per run;
+   It prints these counts:
+   - converted_to_premium_1: paid in the last 14 days; they get the premium welcome;
+   - converted_no_email;
+   - reanchored and already_anchored;
+   - trial_skipped and trial_expired.
+3. On Alan's go: `docker exec $DC php /app/trial-convert.php --apply`
+4. **Set `DRY_RUN=false` in Coolify and restart the app in Coolify.** Both services restart, so
+   check Listmonk again and restart it in Coolify if needed. From then on:
+   - at most 50 sends per run;
    - FA-28 expires anything more than 14 days overdue (Q3);
-   - payers are moved off trial at send time.
-4. The first live run's summary line in `/var/log/drip` gives Converted, Trial skipped, Trial
-   rescheduled, Expired and Deferred counts. Report them to Alan.
-5. Leave `LICENCE_RECONCILE_APPLY=false` until Alan has reviewed a reconcile report. Turning on
+   - payers are moved off trial at send time;
+   - no trial step goes out more than 24h after its day.
+5. Report the first live run's summary line in `/var/log/drip` to Alan: Converted, Trial
+   skipped, Trial rescheduled, Expired and Deferred.
+6. Leave `LICENCE_RECONCILE_APPLY=false` until Alan has reviewed a reconcile report. Turning on
    blocklisting is a separate go.
+
+## Stuck trial_1 rows (Gate 1 found 20 due and unsent)
+
+**Cause.** This is not the FA-28 fault. FA-28 was about overdue backlogs being sent. These rows
+are being skipped on purpose, and every 15-minute run skips them again. The runner checks
+Listmonk before each send, and two of its skips leave the row due:
+- **Freemius marketing consent is false:** skipped, next_send unchanged. The row stays due for
+  good and nobody is emailed. Rows started 29 Nov and 2 Dec that are still due fit this.
+- **Three failed sends:** skipped, next_send unchanged.
+
+A third case, an unconfirmed double opt-in, pushes next_send 15 minutes ahead each run. Those
+rows look due now but are never more than about 30 minutes overdue. Q1c separates the three.
+
+**Under FA-28 alone,** they would stay due until 14 days late and then expire, without sending.
+
+**At Gate 4 under FA-30:** trial-convert --apply re-anchors each row to the trial start.
+- trial_1 is due on day 0, so any that started more than 24h ago is **skipped, not sent late**.
+- The row moves to the first later step that is not more than 24h past its own day. If there is
+  none, it becomes `expired`.
+- Example, 1330 with the new gaps: a trial started 29 Nov has days 29 Nov, 2 Dec, 6 Dec, 10 Dec
+  and 12 Dec. Applied on 7 Dec, it lands on trial_3 if its 6 Dec time is within 24h, otherwise on
+  trial_4 for 10 Dec.
+- The consent, blocklist, unsubscribe and double opt-in checks still run before every send. A
+  row skipped for no consent is never emailed. It keeps being skipped forward and ends
+  `expired`.
+- Payers among these rows are moved to premium.
 
 ## Rollback
 
-- Redeploy the previous images.
-- The new tables and the `expired` stage are additive. Old code's due query needs a
-  `next_send`, and expired rows have none, so it never sends them. Converted rows (status
-  premium) and re-anchored trial rows stay valid for the old code.
+1. In Coolify, set `DRY_RUN=true`, then deploy image tag **4826dc5**. Both services go back.
+   Check Listmonk.
+2. **Usually stop there.** The FA-27 tables and the `expired` stage don't affect the old code:
+   - the old code ignores the new tables;
+   - its due query needs a `next_send`, and expired rows have none;
+   - converted rows (status premium) and re-anchored trial rows are valid for it.
+3. **Restore from a copy only if the data itself is wrong.** Use `pre-convert` to undo Gate 4's
+   `--apply`; use `pre-gate2` to undo everything:
+
+       docker exec $DC sqlite3 /data/drip-config.db ".restore /data/drip-config.pre-convert.db"
+       docker exec $DC sqlite3 -readonly /data/drip-config.db "PRAGMA integrity_check;"
+
+   A restore throws away every SQLite change since that copy: webhook subscribers, drip
+   progress and sends recorded. Listmonk is untouched, so no address is re-added or re-enabled.
+   Then set `DRY_RUN=false` in Coolify and restart only when Alan says.
+
+## Clean-up
+
+The two backups hold customer data. Delete them once Alan confirms the first week of live runs
+is right, or sooner on his word:
+
+    docker exec $DC rm /data/drip-config.pre-gate2.db /data/drip-config.pre-convert.db

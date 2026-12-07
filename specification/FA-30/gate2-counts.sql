@@ -1,27 +1,5 @@
--- FA-30 read-only counts for the FlowMonk SQLite DB (drip-controller's DATABASE_PATH).
--- SELECT only. For HOSTING Manager to show Alan; run only on Alan's go.
--- Output is counts and sequence settings; no emails or names.
-
--- Q1. Live trial sequences, the true delays (works today, no FA-27 needed)
-SELECT plugin_id, step_order, stage, delay_days, enabled, subject
-FROM sequences
-WHERE type = 'trial' AND plugin_id IN ('5065', '1330', '5623')
-ORDER BY plugin_id, step_order;
-
--- Q1b. Trial drips queued now, by product and step (works today)
-SELECT d.product_id, d.stage,
-       COUNT(*)                                                          AS queued,
-       SUM(julianday(d.next_send) <= julianday('now'))                   AS due_now,
-       SUM(julianday(d.next_send) <  julianday('now', '-14 days'))       AS overdue_over_14d,
-       SUM(julianday('now') - julianday(d.started_at) > 14)              AS trial_started_over_14d_ago,
-       MIN(date(d.started_at)) AS oldest_start, MAX(date(d.started_at)) AS newest_start
-FROM subscriber_drips d
-WHERE d.product_id IN ('5065', '1330', '5623')
-  AND d.status = 'trial' AND d.is_active = 1
-  AND d.stage LIKE 'trial\_%' ESCAPE '\'
-  AND d.next_send IS NOT NULL
-GROUP BY d.product_id, d.stage
-ORDER BY d.product_id, d.stage;
+-- FA-30 Gate 2 read-only counts (after the deploy and one report-only licence-sync).
+-- SELECT only. Output is counts; no emails or names.
 
 -- Q2. Paying customers still queued for trial steps.
 -- NEEDS FA-27's tables filled: after the FA-27 deploy and one licence-sync run.
