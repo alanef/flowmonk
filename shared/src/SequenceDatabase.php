@@ -1125,6 +1125,37 @@ class SequenceDatabase
     }
 
     /**
+     * FA-30: does this subscriber hold an active paid licence for the product?
+     * licence_history (FA-27) already excludes unconverted trial licences. Matched on
+     * email, since drips are keyed by subscriber, not Freemius user.
+     */
+    public function hasActiveLicence(int $subscriberId, string $productId): bool
+    {
+        $stmt = $this->db->prepare("
+            SELECT 1
+            FROM subscribers s
+            JOIN freemius_users u ON LOWER(u.email) = LOWER(s.email)
+            JOIN licence_history h ON h.freemius_user_id = u.freemius_user_id
+                                  AND h.product_id = ? AND h.status = 'active'
+            WHERE s.id = ?
+            LIMIT 1
+        ");
+        $stmt->execute([$productId, $subscriberId]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    /**
+     * FA-30: licence_history status for a Freemius user and product, or null if none
+     */
+    public function licenceStatus(int $freemiusUserId, string $productId): ?string
+    {
+        $stmt = $this->db->prepare("SELECT status FROM licence_history WHERE freemius_user_id = ? AND product_id = ?");
+        $stmt->execute([$freemiusUserId, $productId]);
+        $status = $stmt->fetchColumn();
+        return $status === false ? null : (string)$status;
+    }
+
+    /**
      * Get drip state for a subscriber/product
      */
     public function getDrip(int $subscriberId, string $productId): ?array

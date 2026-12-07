@@ -172,6 +172,48 @@ class SequenceManager
     }
 
     /**
+     * FA-30: whether a stage belongs to a product's trial sequence
+     */
+    public function isTrialStage(string $pluginId, string $stage): bool
+    {
+        return $this->getTypeFromStage($stage, $pluginId) === 'trial';
+    }
+
+    /**
+     * FA-30: when a step falls due, anchored on the start of its sequence. delay_days
+     * stays a gap between steps; the step is due at the start plus the gaps up to and
+     * including it, so a late send never pushes later steps back.
+     */
+    public function anchoredDueAt(string $pluginId, string $stage, string $startedAt): ?DateTime
+    {
+        $type = $this->getTypeFromStage($stage, $pluginId);
+        $days = 0;
+        foreach ($this->getSequence($pluginId, (string)$type) ?? [] as $step) {
+            $days += (int)$step['delay_days'];
+            if ($step['stage'] === $stage) {
+                return (new DateTime($startedAt))->setTimezone(new DateTimeZone('UTC'))->modify("+$days days");
+            }
+        }
+        return null;
+    }
+
+    /**
+     * FA-30: the first step after $stage whose anchored day is at or after $cutoff, as
+     * ['stage' => ..., 'due' => DateTime], or null if none is left
+     */
+    public function nextStepWithin(string $pluginId, string $stage, string $startedAt, DateTime $cutoff): ?array
+    {
+        while ($step = $this->getNextStep($pluginId, $stage)) {
+            $stage = $step['stage'];
+            $due = $this->anchoredDueAt($pluginId, $stage, $startedAt);
+            if ($due !== null && $due >= $cutoff) {
+                return ['stage' => $stage, 'due' => $due];
+            }
+        }
+        return null;
+    }
+
+    /**
      * Calculate the next send date from a delay in days
      */
     public function calculateNextDate(int $delayDays): string

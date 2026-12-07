@@ -94,6 +94,12 @@ Drip stage meanings:
 - `deleted`: Subscriber was deleted from Listmonk (404 on lookup)
 - `expired`: Step was more than `DRIP_MAX_OVERDUE_DAYS` (default 14) overdue and was not sent (FA-28). Never re-armed automatically; catch-up is a deliberate reset of `stage` and `next_send`
 
+Sequence delays (`delay_days`) are gaps: each step's delay counts from the previous step, and the editor shows the resulting day. Trial steps (FA-30) are due on the drip's `started_at` plus the gaps up to that step, not on the last send time.
+- A trial step more than `TRIAL_STEP_GRACE_HOURS` (default 24) past its day is never sent. The drip moves to the next step still ahead, or to `expired`.
+- Before any trial step, an active `licence_history` row (matched by email) moves the drip to status `premium` at the first premium step.
+- Webhooks take status from `licence_history` when it says active, and restart a sequence only when the status actually changes.
+- `trial-convert.php` is a one-off clean-up of existing rows: report-only unless `--apply`. Tests: `drip-controller/tests/trial-drip-test.php`, `trial-convert-test.php`, `webhook-trial-status-test.php`.
+
 Each run sends at most `DRIP_MAX_SENDS_PER_RUN` (default 50) drips; the rest stay due for the next run. Guard tests: `php drip-controller/tests/drip-overdue-guard-test.php`.
 
 Global dunning tracking:
@@ -191,7 +197,7 @@ Cron jobs in Docker containers do NOT inherit environment variables.
 
 The drip-controller's `entrypoint.sh` exports env vars to `/etc/environment`. If adding new env vars that the cron job needs, ensure they're captured in the grep pattern:
 ```bash
-printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_|DRIP_)' > /etc/environment
+printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_|DRIP_|TRIAL_)' > /etc/environment
 ```
 
 busybox crond also passes its own environment to jobs, so `FREEMIUS_TOKEN_*` and

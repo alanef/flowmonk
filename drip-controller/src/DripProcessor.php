@@ -39,7 +39,8 @@ class DripProcessor
      */
     public function processDueDrips(): array
     {
-        $result = ['sent' => 0, 'failed' => 0, 'skipped' => 0, 'expired' => 0, 'deferred' => 0];
+        $result = ['sent' => 0, 'failed' => 0, 'skipped' => 0, 'expired' => 0, 'deferred' => 0,
+            'converted' => 0, 'trial_skipped' => 0, 'trial_rescheduled' => 0];
 
         // Get all due drips from SQLite
         $dueDrips = $this->db->getDueDrips();
@@ -52,6 +53,15 @@ class DripProcessor
         $expireBefore = (new DateTime('now', new DateTimeZone('UTC')))->modify("-$maxOverdueDays days");
 
         foreach ($dueDrips as $drip) {
+            // FA-30: payers leave the trial sequence, and trial steps keep to their day
+            if ($this->sequences->isTrialStage($drip['product_id'], (string)$drip['stage'])) {
+                $outcome = $this->checkTrial($drip);
+                if ($outcome !== null) {
+                    $result[$outcome]++;
+                    continue;
+                }
+            }
+
             $nextSend = new DateTime($drip['next_send']);
             if ($nextSend < $expireBefore) {
                 $result['expired']++;
@@ -90,6 +100,72 @@ class DripProcessor
         }
 
         return $result;
+    }
+
+    /**
+     * FA-30: trial checks before a trial step is sent. Returns the result key when the
+     * drip was handled here (nothing sent), or null to send the step as normal.
+     * - An active paid licence: the drip moves to the premium sequence, due now.
+     * - The step's anchored day hasn't come yet: wait for it.
+     * - The step is more than TRIAL_STEP_GRACE_HOURS (24) past its anchored day: never
+     *   send it late; move to the first later step still within reach, else 'expired'.
+     * Dry run changes nothing but reports the outcome.
+     */
+    private function checkTrial(array $drip): ?string
+    {
+        $email = $drip['email'];
+        $dripId = (int)$drip['id'];
+        $productId = $drip['product_id'];
+        $stage = (string)$drip['stage'];
+        $dry = $this->dryRun ? ' [DRY RUN]' : '';
+
+        if ($this->db->hasActiveLicence((int)$drip['subscriber_id'], $productId)) {
+            $first = $this->sequences->getFirstStep($productId, 'premium');
+            $this->logger->info("[$email] Product $productId: active licence, leaving trial at $stage for " . ($first['stage'] ?? 'no premium sequence') . $dry);
+            if (!$this->dryRun) {
+                $this->db->updateDrip($dripId, $first
+                    ? ['status' => 'premium', 'stage' => $first['stage'], 'next_send' => $this->now()->format('Y-m-d\TH:i:s\Z'), 'failures' => 0, 'started_at' => $this->now()->format('Y-m-d\TH:i:s\Z')]
+                    : ['status' => 'premium', 'stage' => 'complete', 'next_send' => null]);
+            }
+            return 'converted';
+        }
+
+        if (empty($drip['started_at'])) {
+            return null; // No anchor: previous behaviour
+        }
+        $due = $this->sequences->anchoredDueAt($productId, $stage, $drip['started_at']);
+        if ($due === null) {
+            return null;
+        }
+        $now = $this->now();
+        if ($due > $now) {
+            $this->logger->debug("[$email] Product $productId $stage not due until " . $due->format('c') . $dry);
+            if (!$this->dryRun) {
+                $this->db->updateDrip($dripId, ['next_send' => $due->format('Y-m-d\TH:i:s\Z')]);
+            }
+            return 'trial_rescheduled';
+        }
+
+        $graceHours = self::envInt('TRIAL_STEP_GRACE_HOURS', 24);
+        $cutoff = (clone $now)->modify("-$graceHours hours");
+        if ($due >= $cutoff) {
+            return null; // On time, or late within the grace: send
+        }
+
+        $later = $this->sequences->nextStepWithin($productId, $stage, $drip['started_at'], $cutoff);
+        $updates = $later
+            ? ['stage' => $later['stage'], 'next_send' => $later['due']->format('Y-m-d\TH:i:s\Z')]
+            : ['stage' => 'expired', 'next_send' => null];
+        $this->logger->warn("[$email] Product $productId $stage was due " . $due->format('c') . ", over $graceHours hours ago; not sent, now {$updates['stage']}" . $dry);
+        if (!$this->dryRun) {
+            $this->db->updateDrip($dripId, $updates);
+        }
+        return 'trial_skipped';
+    }
+
+    private function now(): DateTime
+    {
+        return new DateTime('now', new DateTimeZone('UTC'));
     }
 
     private static function envInt(string $name, int $default): int
@@ -279,7 +355,13 @@ class DripProcessor
         if ($nextStep) {
             // More steps - advance to next
             $updates['stage'] = $nextStep['stage'];
-            $updates['next_send'] = $this->sequences->calculateNextDate($nextStep['delay_days']);
+            // FA-30: trial steps are anchored on the trial start; others keep the gap from now
+            $anchored = (!empty($drip['started_at']) && $this->sequences->isTrialStage($productId, $nextStep['stage']))
+                ? $this->sequences->anchoredDueAt($productId, $nextStep['stage'], $drip['started_at'])
+                : null;
+            $updates['next_send'] = $anchored
+                ? $anchored->format('Y-m-d\TH:i:s\Z')
+                : $this->sequences->calculateNextDate($nextStep['delay_days']);
             $this->logger->info("[$email] Advanced product $productId to {$nextStep['stage']}, next: {$updates['next_send']}");
         } else {
             // Sequence complete

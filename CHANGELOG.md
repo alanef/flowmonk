@@ -7,6 +7,30 @@ All notable changes to FlowMonk are documented here, in
 ## [Unreleased]
 
 ### Fixed
+- Paying customers no longer get "trial ending" emails, and trial emails now go
+  out on the right day (FA-30, from support ticket FULLWORKS_SUPPORT-2195). Three
+  causes:
+  - Each step's delay was counted from the previous send. A trial sequence written
+    as days from the start (0/3/14/27/30) went out on days 0/3/17/44/74, after the
+    trial had ended.
+  - A card-trial conversion (`payment.created`, `license.extended`) wasn't treated
+    as a status change, and the trial-start event was listened for under the wrong
+    name (`install.trial_started` instead of `install.trial.started`).
+  - Nothing checked for a payment before sending.
+
+  Changes:
+  - Trial steps are now due on the trial start plus the delays up to that step. A
+    late send no longer pushes later steps back.
+  - A trial step more than 24 hours past its day (`TRIAL_STEP_GRACE_HOURS`) is
+    skipped, never sent late.
+  - Before any trial email is sent, an active licence in `licence_history` moves
+    the drip to the premium sequence instead.
+  - Webhooks take the status from the licence history.
+  - A licence event during a trial no longer restarts the trial emails from the
+    first step.
+  - The sequence editor shows each step's day from the start.
+  - `trial-convert.php` (report-only unless `--apply`) moves existing payers off
+    the trial path and re-anchors the remaining trial drips.
 - The drip runner no longer sends drip emails that are badly overdue (FA-28).
   It used to send every step whose time had passed, however late, all in one
   run, so a backlog after an outage, restore or import would have sent

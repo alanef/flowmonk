@@ -40,7 +40,8 @@
                             <th scope="col">#</th>
                             <th scope="col">Stage</th>
                             <th scope="col">Template ID</th>
-                            <th scope="col">Delay (days)</th>
+                            <th scope="col">Delay (days after previous)</th>
+                            <th scope="col" title="Delays add up: each step's delay counts from the previous enabled step. Disabled steps are skipped. Trial steps are sent on this day of the trial (FA-30).">Day from start</th>
                             <th scope="col">Subject</th>
                             <th scope="col">Enabled</th>
                             <th scope="col">Actions</th>
@@ -53,6 +54,7 @@
                                 <td x-text="step.stage"></td>
                                 <td x-text="step.template_id"></td>
                                 <td x-text="step.delay_days"></td>
+                                <td x-text="step.enabled == 1 ? 'Day ' + currentSteps.slice(0, index + 1).filter(s => s.enabled == 1).reduce((sum, s) => sum + Number(s.delay_days), 0) : '(disabled)'"></td>
                                 <td x-text="step.subject"></td>
                                 <td>
                                     <span x-show="step.enabled == 1" class="enabled-badge">Yes</span>
@@ -65,7 +67,7 @@
                             </tr>
                         </template>
                         <tr x-show="currentSteps.length === 0">
-                            <td colspan="7" class="empty-message">No steps configured for this sequence type.</td>
+                            <td colspan="8" class="empty-message">No steps configured for this sequence type.</td>
                         </tr>
                     </tbody>
                 </table>
@@ -158,7 +160,7 @@
 
                 <div class="grid">
                     <div>
-                        <label for="step-delay">Delay (days)</label>
+                        <label for="step-delay">Delay (days after the previous step)</label>
                         <input type="number" id="step-delay" x-model="stepForm.delay_days" required min="0">
                     </div>
                     <div>

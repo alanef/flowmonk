@@ -1,0 +1,71 @@
+{
+  "issue_id": "FA-30",
+  "scan_date": "2026-12-07",
+  "scanned_by": "AI Assistant",
+  "commit_range_covered": "f2fd080 (plan and read-only SQL) plus the uncommitted FA-30 implementation working tree on develop at a21d71f+f2fd080; re-run if the implementation commit differs from this tree",
+  "files_analyzed": [
+    "campaign-list-builder/src/WebhookHandler.php",
+    "campaign-list-builder/templates/drip-sequences.php",
+    "drip-controller/src/DripProcessor.php",
+    "drip-controller/src/SequenceManager.php",
+    "drip-controller/src/TrialConvert.php",
+    "drip-controller/trial-convert.php",
+    "drip-controller/drip-runner.php",
+    "drip-controller/Dockerfile",
+    "drip-controller/entrypoint.sh",
+    "shared/src/SequenceDatabase.php",
+    "specification/FA-30/production-counts.sql",
+    "drip-controller/tests/webhook-trial-status-test.php (end-to-end additions)"
+  ],
+  "findings": [
+    {
+      "severity": "Low",
+      "category": "A04: Insecure Design",
+      "file": "shared/src/SequenceDatabase.php:hasActiveLicence",
+      "description": "Conversion matches a subscriber to a Freemius user by email (case-insensitive). A Freemius account opened with someone else's address and holding an active licence would move that person's trial drip to the premium sequence. Effect is a different, still consented, email sequence; no data is disclosed and no Listmonk status changes.",
+      "recommendation": "Accept. Same email match FA-27 already uses for product_list_members; revisit only if Freemius user ids are stored on subscribers."
+    },
+    {
+      "severity": "Info",
+      "category": "A01: Broken Access Control",
+      "file": "campaign-list-builder/src/WebhookHandler.php:transformPayload",
+      "description": "Unauthenticated freelib webhooks now reach licenceStatus() with a payload-supplied user id. The lookup is keyed on the freelib product id, and licence-sync only fills licence_history for Freemius products, so the result is always null and status cannot become premium. The new restart rule narrows what a scripted freelib event can do (it no longer restarts an existing sequence unless the status differs).",
+      "recommendation": "None. Keep licence_history limited to Freemius products."
+    },
+    {
+      "severity": "Info",
+      "category": "Data Protection",
+      "file": "drip-controller/src/DripProcessor.php:checkTrial",
+      "description": "New log lines include the subscriber email, following the existing [$email] pattern in DripProcessor. No licence keys, tokens or payment amounts are logged. trial-convert.php prints and logs counts only.",
+      "recommendation": "None for this change."
+    },
+    {
+      "severity": "Info",
+      "category": "A08: Data Integrity",
+      "file": "campaign-list-builder/src/WebhookHandler.php:decideDripInit",
+      "description": "Pre-existing, unchanged: install.installed always re-initialises the drip, so a reinstall restarts the sequence for its status. Out of FA-30 scope.",
+      "recommendation": "Raise separately if reinstall restarts become a complaint."
+    }
+  ],
+  "suppression_checks": {
+    "listmonk_writes_added": 0,
+    "instrument": "grep -E '(listmonk|client)->[a-zA-Z]*(delete|Delete|blocklist|Blocklist|update|Update|create|Create|add|Add|enable|Enable)[A-Za-z]*\\(' over the FA-30 diff and new files",
+    "control": "29a96ea^:drip-controller/src/DunningProcessor.php (last fix of the suppression class: expired dunning deleted instead of blocklisted) - instrument flags 1, so it can see the class",
+    "stopped_rows": "TrialConvert filters status='trial' and trial/complete/expired stages; DripProcessor checkTrial runs only on trial stages. Test 'stopped (unsubscribed) row is never touched' covers it. Converted drips send through sendAndAdvance, which still stops blocklisted, disabled and unsubscribed subscribers before any send."
+  },
+  "unvalidated_sweeps": [
+    "SQL built by string interpolation: zero hits in changed PHP (all new queries use prepare/execute or take no input). No fix of this class exists in the repo history, so the sweep has no control and is UNVALIDATED.",
+    "Secrets in logs or output: zero new token, key or secret references. No prior fix of this class to use as a control: UNVALIDATED."
+  ],
+  "dependencies": "No composer or package changes.",
+  "summary": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 1,
+    "info": 3,
+    "total": 4
+  },
+  "recommendation": "PASS_WITH_NOTES",
+  "blocking_issues": []
+}

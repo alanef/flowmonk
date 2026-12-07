@@ -20,6 +20,7 @@ COPY drip-controller/drip-runner.php /app/
 COPY drip-controller/migrate-to-sqlite.php /app/
 COPY drip-controller/cleanup-orphans.php /app/
 COPY drip-controller/licence-sync.php /app/
+COPY drip-controller/trial-convert.php /app/
 COPY drip-controller/healthcheck.sh /app/
 COPY drip-controller/entrypoint.sh /entrypoint.sh
 

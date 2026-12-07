@@ -323,6 +323,10 @@ class WebhookHandler
         $this->log('debug', "SQLite subscriber ID: $subscriberId, Listmonk ID: $listmonkId");
 
         // 3. Initialize or update drip state in SQLite
+        $existingDrip = $shouldInitDrip ? $this->db->getDrip($subscriberId, $productId) : null;
+        if ($shouldInitDrip && $existingDrip) {
+            $shouldInitDrip = self::decideDripInit($eventType, $status, $existingDrip['status'] ?? null);
+        }
         if ($shouldInitDrip) {
             $firstStage = $status . '_1'; // e.g., 'free_1', 'trial_1', 'premium_1'
             $nextSend = (new DateTime('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s\Z');
@@ -381,14 +385,13 @@ class WebhookHandler
         $country = $install['country_code'] ?? null;
         $isActive = $install['is_active'] ?? true;
 
-        // Determine status (free, trial, premium)
-        $status = $this->determineStatus($install);
+        // Determine status (free, trial, premium). FA-30: an active licence in
+        // licence_history (updated from this webhook just before) means premium
+        $licenceStatus = $freemiusUserId ? $this->db->licenceStatus((int)$freemiusUserId, (string)$productId) : null;
+        $status = self::resolveStatus($install, $licenceStatus);
 
-        // Check if this is a status change event
-        $statusChanged = $this->isStatusChangeEvent($eventType);
-
-        // Determine if drip should be initialized
-        $shouldInitDrip = $this->shouldInitializeDrip($eventType, $statusChanged);
+        // Whether this event could start a sequence; processSubscriber decides against the existing drip
+        $shouldInitDrip = self::decideDripInit($eventType, $status, null);
 
         // Minimal attributes for Listmonk (only what's needed there)
         $listmonkAttribs = [
@@ -417,9 +420,18 @@ class WebhookHandler
     }
 
     /**
+     * FA-30: subscriber status. An active licence in licence_history wins, since a
+     * converted card trial's install can still carry trial_plan_id.
+     */
+    public static function resolveStatus(array $install, ?string $licenceStatus): string
+    {
+        return $licenceStatus === 'active' ? 'premium' : self::determineStatus($install);
+    }
+
+    /**
      * Determine subscriber status based on install data
      */
-    private function determineStatus(array $install): string
+    private static function determineStatus(array $install): string
     {
         // Check for trial first
         if (!empty($install['trial_plan_id'])) {
@@ -437,15 +449,18 @@ class WebhookHandler
     /**
      * Check if event type indicates a status change
      */
-    private function isStatusChangeEvent(string $eventType): bool
+    public static function isStatusChangeEvent(string $eventType): bool
     {
         $statusChangeEvents = [
             'license.created',
             'license.activated',
+            'license.extended',
             'license.cancelled',
             'license.expired',
             'license.refunded',
-            'install.trial_started',
+            'payment.created',
+            'install.trial.started',
+            'install.trial_started', // FA-30: the old, wrong name, kept in case it was ever sent
             'subscription.created',
             'subscription.cancelled',
         ];
@@ -453,21 +468,16 @@ class WebhookHandler
     }
 
     /**
-     * Check if drip should be initialized for this event
+     * Whether this event starts a sequence. A new install always does. A status event
+     * only does when the status actually changes (FA-30: a licence event mid-trial used
+     * to restart trial_1 and reset started_at).
      */
-    private function shouldInitializeDrip(string $eventType, bool $statusChanged): bool
+    public static function decideDripInit(string $eventType, string $status, ?string $existingStatus): bool
     {
-        // Always initialize on new install
         if ($eventType === 'install.installed') {
             return true;
         }
-
-        // Initialize on status changes (upgrade/downgrade)
-        if ($statusChanged) {
-            return true;
-        }
-
-        return false;
+        return self::isStatusChangeEvent($eventType) && $status !== $existingStatus;
     }
 
     /**
