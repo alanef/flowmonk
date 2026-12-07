@@ -70,6 +70,6 @@ This must happen before Gate 4, because the re-anchoring reads these delays.
 ## Rollback
 
 - Redeploy the previous images.
-- The new tables and the `expired` stage are additive. Old code ignores the tables, but it treats
-  `expired` rows as active stages and would try to send them, so on rollback keep DRY_RUN=true
-  until someone has decided what to do with them.
+- The new tables and the `expired` stage are additive. Old code's due query needs a
+  `next_send`, and expired rows have none, so it never sends them. Converted rows (status
+  premium) and re-anchored trial rows stay valid for the old code.
