@@ -216,9 +216,37 @@ if (file_exists("$app/shared/LicenceHistory.php")) {
     check('held address: licence history still recorded, nothing else touched',
         $lic === 1 && $lm->calls === 0 && !subscriberExists('licensed@held.example.test'));
 }
+// Freelib: a held opt-in gets the same {"success":true} as every freelib outcome,
+// before FreelibGuard, with no Listmonk call and no subscriber
+copy(__DIR__ . '/../../campaign-list-builder/src/FreelibGuard.php', "$app/src/FreelibGuard.php");
+copy(__DIR__ . '/../../campaign-list-builder/src/disposable-domains.txt', "$app/src/disposable-domains.txt");
+$db->saveProductFull('swegts-fixture', 'Fixture free plugin', true, 8, 'freelib', null);
+function freelib(TrapListmonk $lm, string $email): string
+{
+    global $db;
+    unset($_SERVER['HTTP_X_SIGNATURE']);
+    $payload = json_encode(['plugin_id' => 'swegts-fixture', 'type' => 'install.installed', 'objects' => [
+        'user' => ['email' => $email, 'is_marketing_allowed' => true],
+    ]]);
+    ob_start();
+    (new WebhookHandler($db, $lm))->handle($payload);
+    return ob_get_clean();
+}
+$submissions = fn() => (int)$pdo->query("SELECT COUNT(*) FROM freelib_submissions")->fetchColumn();
+$before = $submissions();
+$lm = new TrapListmonk();
+$out = freelib($lm, 'Optin@Held.example.test');
+check('freelib held opt-in: same {"success":true} response, no Listmonk call, no subscriber',
+    $out === '{"success":true}' && $lm->calls === 0 && !subscriberExists('optin@held.example.test') && !subscriberExists('Optin@Held.example.test'));
+check('freelib held opt-in stops before FreelibGuard (nothing recorded)', $submissions() === $before);
+$lm = new TrapListmonk();
+$out = freelib($lm, 'optin@example.test');
+check('freelib opt-in for anyone else still reaches FreelibGuard (positive control, same path)',
+    $out === '{"success":true}' && $submissions() === $before + 1);
+
 $wlog = file_get_contents($errLog);
 check('webhook logs carry the held domain, never the address',
-    str_contains($wlog, 'domain=held.example.test') && !stripos($wlog, 'prober2@') && !stripos($wlog, 'licensed@'));
+    str_contains($wlog, 'domain=held.example.test') && !stripos($wlog, 'prober2@') && !stripos($wlog, 'licensed@') && !stripos($wlog, 'optin@held'));
 putenv('FLOWMONK_HOLD');
 $lm = new TrapListmonk();
 webhook($lm, 'install.trial.started', 'third@held.example.test');
