@@ -42,6 +42,16 @@ All notable changes to FlowMonk are documented here, in
   re-arming them is a deliberate change to their stage and next send.
 
 ### Security
+- Free-plugin opt-ins from a shared web host can no longer be blocked by another
+  site on the same server (FA-32). Before, every submission from an IP address,
+  rejected junk included, counted towards one 5-a-day limit, so anyone sending from
+  that IP could keep every genuine opt-in from it silently dropped. Now only accepted
+  opt-ins count: 5 a day per site and IP, 20 a day per IP, plus a 200-a-day ceiling on
+  all submissions from one IP. All three can be changed in Coolify
+  (`FREELIB_SITE_DAILY_LIMIT`, `FREELIB_IP_DAILY_LIMIT`, `FREELIB_FLOOD_DAILY_LIMIT`).
+  Cheap checks now run before DNS, and submissions over the ceiling aren't stored.
+  Each reason is logged (`ip_site_limited`, `ip_limited`, `flood_ceiling`, `invalid`,
+  ...) without the address. The response is unchanged for every outcome.
 - New `FLOWMONK_HOLD` setting: a list of domains and addresses that FlowMonk never
   adds to Listmonk or emails. A prober took card-free pro trials with throwaway
   addresses, and genuine Freemius webhooks pass the signature check, so they

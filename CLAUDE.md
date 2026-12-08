@@ -119,9 +119,20 @@ Re-opt-in logic: If a subscriber was blocklisted due to Freemius opt-out (previo
 ### Freelib Opt-In Screening
 
 Freelib (free_plugin_lib) webhooks have no HMAC, and the plugin IDs are public, so
-`FreelibGuard` screens every freelib submission before a subscriber is created:
-per-IP daily cap, one accepted submission per email per product per 30 days,
-role/disposable/no-MX rejection. Every freelib outcome returns the same
+`FreelibGuard` screens every freelib submission before a subscriber is created
+(FA-32), cheapest check first:
+- a flood ceiling of `FREELIB_FLOOD_DAILY_LIMIT` (200) submissions of any outcome
+  per IP per 24h; submissions over it are not recorded and cost one read;
+- invalid email, malformed site URL (`objects.install.url`), role and disposable
+  addresses (in memory);
+- one accepted submission per email per product per 30 days;
+- accepted-only quotas per 24h: `FREELIB_SITE_DAILY_LIMIT` (5) per IP and site host,
+  `FREELIB_IP_DAILY_LIMIT` (20) per IP. Rejected submissions never use them up, so
+  one site on a shared host can't block another's genuine opt-ins;
+- no-MX (DNS, last).
+Opt-ins come from the WordPress server's IP, so sites on a shared host share it.
+Known limits are recorded outside the repository. Tests:
+`php drip-controller/tests/freelib-guard-test.php`. Every freelib outcome returns the same
 `{"success":true}` 200 response; never make rejections distinguishable. Outcomes
 and receiving host are stored (hashed) in `freelib_submissions`. Blocklisted
 Listmonk subscribers are a suppression list and are never re-added by a freelib
