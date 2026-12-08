@@ -1,0 +1,12 @@
+{
+  "issue_id": "FA-31",
+  "scan_date": "2026-12-08",
+  "scanned_by": "AI Assistant",
+  "files_analyzed": ["shared/src/HoldList.php", "campaign-list-builder/src/WebhookHandler.php", "drip-controller/src/DripProcessor.php", "drip-controller/src/DunningProcessor.php", "drip-controller/entrypoint.sh"],
+  "findings": [
+    {"severity": "Info", "category": "A09: Logging", "file": "drip-controller/src/DunningProcessor.php", "description": "Log lines that predate this change, such as the day-21 expiry, still name the address, as for every subscriber", "recommendation": "Separate issue if addresses should leave logs generally"}
+  ],
+  "summary": {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 1, "total": 1},
+  "recommendation": "PASS_WITH_NOTES",
+  "blocking_issues": []
+}

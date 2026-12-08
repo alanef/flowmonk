@@ -25,9 +25,10 @@ class WebhookHandler
     }
 
     /**
-     * Handle incoming webhook request
+     * Handle incoming webhook request. $rawPayload is for tests; live requests read
+     * the request body.
      */
-    public function handle(): void
+    public function handle(?string $rawPayload = null): void
     {
         // Only accept POST requests
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -36,7 +37,7 @@ class WebhookHandler
         }
 
         // Get raw payload and signature header
-        $payload = file_get_contents('php://input');
+        $payload = $rawPayload ?? file_get_contents('php://input');
         $signature = $_SERVER['HTTP_X_SIGNATURE'] ?? '';
         $clientIp = $this->getClientIp();
         $host = strtolower(preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? ''));
@@ -121,6 +122,22 @@ class WebhookHandler
             } catch (Throwable $e) {
                 $this->log('error', "Licence history update failed: product=$productId, event=$eventType: " . $e->getMessage());
             }
+        }
+
+        // FA-31: held addresses and domains (FLOWMONK_HOLD) never reach Listmonk or a
+        // drip, whatever the event. Freemius still gets a 200; logs carry the domain only
+        $user = $data['objects']['user'] ?? null;
+        if (!$isFreelib && $this->holdList()->matches($user['email'] ?? null)) {
+            $domain = HoldList::domainOf($user['email'] ?? null);
+            $this->log('info', "Webhook held: product=$productId, event=$eventType, domain=$domain");
+            $this->respond(200, [
+                'success' => true,
+                'skipped' => true,
+                'message' => 'Webhook skipped',
+                'plugin_id' => $productId,
+                'event_type' => $eventType
+            ]);
+            return;
         }
 
         // Check if webhook has user data with email - skip if not
@@ -500,6 +517,12 @@ class WebhookHandler
     private function respondFreelibAccepted(): void
     {
         $this->respond(200, ['success' => true]);
+    }
+
+    private function holdList(): HoldList
+    {
+        require_once __DIR__ . '/../shared/HoldList.php';
+        return HoldList::fromEnv();
     }
 
     private function getFreelibGuard(): FreelibGuard

@@ -127,6 +127,19 @@ and receiving host are stored (hashed) in `freelib_submissions`. Blocklisted
 Listmonk subscribers are a suppression list and are never re-added by a freelib
 opt-in.
 
+### Hold List (FA-31)
+
+`FLOWMONK_HOLD` (Coolify env, comma or whitespace separated) names domains and full
+addresses FlowMonk must never add to Listmonk or email. Empty or unset holds nothing.
+Case-insensitive; addresses match exactly; a domain matches itself and its subdomains.
+- Freemius webhooks for a held address, of any event type, are answered 200 after the
+  HMAC check and create or change nothing in Listmonk or SQLite drips.
+- DripProcessor marks a held drip `stopped` (no next send) instead of sending; dry run
+  only reports it.
+- DunningProcessor sends a held address no reminders: it goes to `dunning_quiet` and
+  expires on the normal day-21 schedule, never sooner.
+- Hold log lines carry the domain only. Tests: `php drip-controller/tests/hold-list-test.php`.
+
 ### Double Opt-In Handling
 
 - DripProcessor holds off sending if `subscription_status = 'unconfirmed'` on DOI lists
@@ -197,7 +210,7 @@ Cron jobs in Docker containers do NOT inherit environment variables.
 
 The drip-controller's `entrypoint.sh` exports env vars to `/etc/environment`. If adding new env vars that the cron job needs, ensure they're captured in the grep pattern:
 ```bash
-printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_|DRIP_|TRIAL_)' > /etc/environment
+printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_|DRIP_|TRIAL_|FLOWMONK_HOLD)' > /etc/environment
 ```
 
 busybox crond also passes its own environment to jobs, so `FREEMIUS_TOKEN_*` and
