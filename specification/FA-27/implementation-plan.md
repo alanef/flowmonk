@@ -176,28 +176,14 @@ sooner as a one-off read-only script if it's needed before then.
 EventKiln promotions should only reach people still managing events. The best
 signal is a Freemius install that is active, not uninstalled, and has checked in
 recently (`last_seen_at`). The product bearer token reads users and installs, so
-the nightly sync now stores all Freemius users (9,833) and installs (12,137, no
-site URLs). Run time with them: about 11 minutes.
+the nightly sync now stores all Freemius users and installs (no site URLs).
 
 Most Listmonk records have no `freemius_user_id`, so segments matched by ID
-alone counted 828 customers and past trialists as free users. List members are
-now linked by ID or, failing that, email (`matched_user_id`); 71 of 6,813
-remain unmatched.
+alone counted customers and past trialists as free users. List members are
+now linked by ID or, failing that, email (`matched_user_id`).
 
-DEE emailable counts by "still using" filter:
-
-| Segment | Any | 30d | 90d | 365d |
-|---|---|---|---|---|
-| Active, renewing | 293 | 214 | 218 | 227 |
-| Active, lifetime | 249 | 91 | 95 | 109 |
-| Active, not renewing | 28 | 8 | 9 | 11 |
-| Lapsed ≤ 12 months | 93 | 29 | 35 | 50 |
-| Lapsed > 12 months | 568 | 75 | 85 | 122 |
-| Trialled, never bought | 257 | 26 | 26 | 34 |
-| Free, never licensed | 4,891 | 744 | 815 | 1,016 |
-
-The EventKiln pilot (2 × 250 + 250) needs 750 of the 815 free users seen in 90
-days; 2 × 200 + 200 leaves headroom.
+Segment counts by "still using" filter, and the pilot sizing drawn from them,
+are kept outside this repository.
 
 ## Hold on pilot sends (2026-10-30)
 
