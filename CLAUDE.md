@@ -123,8 +123,9 @@ opt-in.
 `FLOWMONK_HOLD` (Coolify env, comma or whitespace separated) names domains and full
 addresses FlowMonk must never add to Listmonk or email. Empty or unset holds nothing.
 Case-insensitive; addresses match exactly; a domain matches itself and its subdomains.
-- Freemius webhooks for a held address, of any event type, are answered 200 after the
-  HMAC check and create or change nothing in Listmonk or SQLite drips.
+- Webhooks for a held address, of any event type, create or change nothing in Listmonk
+  or SQLite drips. Freemius ones are checked after the HMAC check and answered 200;
+  freelib ones are checked before FreelibGuard and get the usual `{"success":true}`.
 - DripProcessor marks a held drip `stopped` (no next send) instead of sending; dry run
   only reports it.
 - DunningProcessor sends a held address no reminders: it goes to `dunning_quiet` and

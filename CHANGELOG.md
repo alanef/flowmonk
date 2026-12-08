@@ -12,7 +12,8 @@ All notable changes to FlowMonk are documented here, in
   addresses, and genuine Freemius webhooks pass the signature check, so they
   created Listmonk subscribers and started trial emails straight away; mail to
   such addresses risks bounces and complaints. Webhooks for a held address (any
-  event, including cancellations) are acknowledged and ignored; drips already
+  event, including cancellations, and free-plugin opt-ins) are acknowledged and
+  ignored, so no Listmonk subscriber or opt-in email is created; drips already
   queued for one are stopped without sending; double opt-in reminders are not
   sent. Empty or unset changes nothing.
 - Free-plugin (freelib) opt-in webhooks are now screened before a subscriber is

@@ -112,11 +112,16 @@ class WebhookHandler
         $this->log('info', "Webhook verified: product=$productId, type=$productType, event=$eventType");
 
         // FA-31: held addresses and domains (FLOWMONK_HOLD) never reach Listmonk or a
-        // drip, whatever the event. Freemius still gets a 200; logs carry the domain only
+        // drip, whatever the event or product type. Logs carry the domain only. Freelib
+        // gets the same response as every other freelib outcome; Freemius gets a 200
         $user = $data['objects']['user'] ?? null;
-        if (!$isFreelib && $this->holdList()->matches($user['email'] ?? null)) {
+        if ($this->holdList()->matches($user['email'] ?? null)) {
             $domain = HoldList::domainOf($user['email'] ?? null);
-            $this->log('info', "Webhook held: product=$productId, event=$eventType, domain=$domain");
+            $this->log('info', "Webhook held: product=$productId, type=$productType, event=$eventType, domain=$domain");
+            if ($isFreelib) {
+                $this->respondFreelibAccepted();
+                return;
+            }
             $this->respond(200, [
                 'success' => true,
                 'skipped' => true,
