@@ -80,6 +80,17 @@ class DripProcessor
         $failures = (int)$drip['failures'];
         $dripId = (int)$drip['id'];
 
+        // FA-31: a held address or domain (FLOWMONK_HOLD) is never sent to; its drip
+        // stops for good. Logs carry the domain only
+        if ($this->holdList()->matches($email)) {
+            $domain = HoldList::domainOf($email);
+            $this->logger->info("Held: product $productId $stage for domain $domain - drip stopped, nothing sent" . ($this->dryRun ? ' [DRY RUN]' : ''));
+            if (!$this->dryRun) {
+                $this->db->updateDrip($dripId, ['stage' => 'stopped', 'next_send' => null]);
+            }
+            return 'held';
+        }
+
         // Check failure count
         if ($failures >= $this->maxFailures) {
             $this->logger->warn("[$email] Skipping product $productId - max failures reached ($failures)");
@@ -275,6 +286,13 @@ class DripProcessor
         $email = $subscriber['email'] ?? 'unknown';
         $attribs = $subscriber['attribs'] ?? [];
         $subscriberId = $subscriber['id'];
+
+        // FA-31: never send to a held address or domain
+        if ($this->holdList()->matches($email)) {
+            $this->logger->info('Held: legacy send skipped for domain ' . HoldList::domainOf($email));
+            $result['skipped']++;
+            return $result;
+        }
 
         // Check marketing_allowed (can be boolean true or string 'true')
         $marketingAllowed = $attribs['marketing_allowed'] ?? false;
@@ -493,5 +511,16 @@ class DripProcessor
         }
 
         return true;
+    }
+
+    private ?HoldList $hold = null;
+
+    private function holdList(): HoldList
+    {
+        if ($this->hold === null) {
+            require_once __DIR__ . '/../shared/HoldList.php';
+            $this->hold = HoldList::fromEnv();
+        }
+        return $this->hold;
     }
 }

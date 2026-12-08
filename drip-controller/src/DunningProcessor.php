@@ -140,13 +140,16 @@ class DunningProcessor
 
                 // Initiate dunning. Shared inboxes skip straight to expiry: no reminders.
                 $now = new DateTime('now', new DateTimeZone('UTC'));
-                $noReminders = self::isSharedInbox($email);
+                // FA-31: a held address gets no reminders either; the day-21 expiry is unchanged
+                $held = $this->holdList()->matches($email);
+                $noReminders = $held || self::isSharedInbox($email);
                 $firstStage = $noReminders ? 'dunning_quiet' : 'dunning_1';
                 $firstDate = (clone $now)->modify($noReminders ? '+' . self::DUNNING_EXPIRY_DAYS . ' days' : '+1 day');
-                $note = $noReminders ? ' (shared inbox - no reminders)' : '';
+                $note = $held ? ' (held - no reminders)' : ($noReminders ? ' (shared inbox - no reminders)' : '');
+                $who = $held ? 'Held domain ' . HoldList::domainOf($email) . ':' : "[$email]";
 
                 if ($this->dryRun) {
-                    $this->logger->info("[$email] [DRY-RUN] Would initiate dunning for list $unconfirmedListId$note");
+                    $this->logger->info("$who [DRY-RUN] Would initiate dunning for list $unconfirmedListId$note");
                     $result['initiated']++;
                     continue;
                 }
@@ -158,7 +161,7 @@ class DunningProcessor
                     $firstDate->format('Y-m-d\TH:i:s\Z')
                 );
                 $this->db->recordDunningEvent($subscriberId, $unconfirmedListId, 'initiated', $firstStage);
-                $this->logger->info("[$email] Initiated dunning for list $unconfirmedListId$note");
+                $this->logger->info("$who Initiated dunning for list $unconfirmedListId$note");
                 $result['initiated']++;
 
                 $this->client->delay(50);
@@ -368,6 +371,18 @@ class DunningProcessor
             return $success ? 'expired' : 'skipped';
         }
 
+        // FA-31: no reminder to a held address. It goes quiet and expires on the
+        // normal day-21 schedule; the hold never blocklists sooner
+        if ($this->holdList()->matches($email)) {
+            $expiry = $this->quietExpiry($dunning);
+            $this->logger->info('Held: no dunning reminder for domain ' . HoldList::domainOf($email) . ", quiet until $expiry" . ($this->dryRun ? ' [DRY RUN]' : ''));
+            if (!$this->dryRun) {
+                $this->db->updateDunning($dunningId, ['stage' => 'dunning_quiet', 'next_reminder' => $expiry]);
+                $this->db->recordDunningEvent($subscriberId, $listId, 'held', 'dunning_quiet');
+            }
+            return 'skipped';
+        }
+
         // Send reminder email (resend opt-in confirmation)
         $sent = $this->sendDunningEmail($dunning, $currentStage);
         if (!$sent) {
@@ -557,5 +572,26 @@ class DunningProcessor
         $this->db->recordDunningEvent($subscriberId, $listId, 'expired', $dunning['stage']);
         $this->logger->info("[$email] Blocklisted after 21 days unconfirmed");
         return true;
+    }
+
+    private ?HoldList $hold = null;
+
+    private function holdList(): HoldList
+    {
+        if ($this->hold === null) {
+            require_once __DIR__ . '/../shared/HoldList.php';
+            $this->hold = HoldList::fromEnv();
+        }
+        return $this->hold;
+    }
+
+    /**
+     * When a held dunning record expires: DUNNING_EXPIRY_DAYS after dunning started
+     */
+    private function quietExpiry(array $dunning): string
+    {
+        return (new DateTime($dunning['started_at'] ?? 'now', new DateTimeZone('UTC')))
+            ->modify('+' . self::DUNNING_EXPIRY_DAYS . ' days')
+            ->format('Y-m-d\TH:i:s\Z');
     }
 }

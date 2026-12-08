@@ -7,6 +7,14 @@ All notable changes to FlowMonk are documented here, in
 ## [Unreleased]
 
 ### Security
+- New `FLOWMONK_HOLD` setting: a list of domains and addresses that FlowMonk never
+  adds to Listmonk or emails. A prober took card-free pro trials with throwaway
+  addresses, and genuine Freemius webhooks pass the signature check, so they
+  created Listmonk subscribers and started trial emails straight away; mail to
+  such addresses risks bounces and complaints. Webhooks for a held address (any
+  event, including cancellations) are acknowledged and ignored; drips already
+  queued for one are stopped without sending; double opt-in reminders are not
+  sent. Empty or unset changes nothing.
 - Free-plugin (freelib) opt-in webhooks are now screened before a subscriber is
   created. These submissions can't be signed (the plugin code is public), so
   anyone could sign up any address and trigger a double opt-in email plus four
