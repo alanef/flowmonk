@@ -1,0 +1,22 @@
+{
+  "issue_id": "FA-33",
+  "scan_date": "2026-12-10T14:40:00Z",
+  "scanned_by": "AI Assistant (independent reviewer agent, then re-checked by the implementer)",
+  "commit_range": "5c1369a..d816b2d",
+  "files_analyzed": [".env.example", "CHANGELOG.md", "CLAUDE.md", "campaign-list-builder/src/WebhookHandler.php", "drip-controller/Dockerfile", "drip-controller/drip-runner.php", "drip-controller/entrypoint.sh", "drip-controller/run-logged.sh", "drip-controller/src/DripProcessor.php", "drip-controller/src/DunningProcessor.php", "drip-controller/src/Logger.php", "drip-controller/tests/log-redaction-test.php", "drip-controller/tests/webhook-trial-status-test.php", "shared/src/LogRef.php"],
+  "findings": [
+    {"severity": "High", "category": "Data protection (A09)", "file": "drip-controller/src/DripProcessor.php:70", "description": "Overdue-expiry warning named the subscriber by address; the first sweep did not match array access.", "recommendation": "Use LogRef::row(); widen the sweep.", "status": "fixed in d816b2d"},
+    {"severity": "Medium", "category": "Data protection", "file": "drip-controller/src/Logger.php", "description": "Undated cron.log and licence-sync.log were not covered by retention.", "recommendation": "Prune them by age.", "status": "fixed in d816b2d"},
+    {"severity": "Medium", "category": "Data protection", "file": "campaign-list-builder/src/WebhookHandler.php", "description": "Name changes logged old and new names; dry-run logged the transformed payload.", "recommendation": "Log 'name changed'; drop the payload line.", "status": "fixed in d816b2d"},
+    {"severity": "Medium", "category": "Data protection", "file": "drip-controller/src/ListmonkClient.php, campaign-list-builder/src/Listmonk.php", "description": "API error text passed to logs could carry an address.", "recommendation": "Redact addresses in Logger and WebhookHandler::log().", "status": "fixed in d816b2d (LogRef::redact)"},
+    {"severity": "Low", "category": "Test coverage", "file": "drip-controller/tests/log-redaction-test.php", "description": "Sweep too narrow.", "recommendation": "Widen; add net controls.", "status": "fixed in d816b2d"},
+    {"severity": "Low", "category": "A03 Injection", "file": "drip-controller/drip-runner.php", "description": "--email passed unvalidated into a Listmonk query (operator CLI only).", "recommendation": "FILTER_VALIDATE_EMAIL.", "status": "fixed in d816b2d"},
+    {"severity": "Low", "category": "Robustness", "file": "drip-controller/run-logged.sh", "description": "Missing log dir would stop the job.", "recommendation": "mkdir -p.", "status": "fixed in d816b2d"},
+    {"severity": "Low", "category": "Configuration", "file": "drip-controller/src/Logger.php", "description": "Non-numeric LOG_RETENTION_DAYS gave 1 day.", "recommendation": "Fall back to 14.", "status": "fixed in d816b2d"},
+    {"severity": "Low", "category": "Out of scope", "file": "-", "description": "Four pre-existing low/info items outside the changed behaviour.", "recommendation": "Recorded on the YouTrack issue for follow-up.", "status": "open, tracked privately"}
+  ],
+  "summary": {"critical": 0, "high": 1, "medium": 3, "low": 5, "info": 0, "total": 9, "open": 1},
+  "recommendation": "PASS_WITH_NOTES",
+  "blocking_issues": [],
+  "instrument_validation": "Sweep and end-to-end log checks run against the pre-change code (origin/develop) flag 8 address-bearing log lines and every offending call site; each guard was also removed one at a time (13 mutations) and each failed its named test."
+}
