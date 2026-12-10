@@ -177,7 +177,6 @@ class WebhookHandler
 
         if ($this->dryRun) {
             $this->log('debug', "[DRY-RUN] Would process webhook for product $productId");
-            $this->log('debug', "[DRY-RUN] Transformed payload: " . json_encode($transformed));
             $this->respond(200, [
                 'success' => true,
                 'dry_run' => true,
@@ -314,7 +313,7 @@ class WebhookHandler
                 if ($isSafeToUpdate) {
                     $changes = [];
                     if ($marketingChanged) $changes[] = "marketing_allowed: $existingMarketingBool -> $newMarketingBool";
-                    if ($nameChanged) $changes[] = "name: '$existingName' -> '$name'";
+                    if ($nameChanged) $changes[] = "name changed";
                     if ($newStatus) $changes[] = "status: $existingStatus -> $newStatus";
                     $this->log('info', "[" . LogRef::subscriber(null, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] Updating Listmonk: " . implode(', ', $changes));
                     $this->listmonk->updateSubscriber($listmonkId, $listmonkAttribs, $name, $newStatus);
@@ -583,6 +582,6 @@ class WebhookHandler
     {
         $timestamp = date('Y-m-d H:i:s');
         $prefix = strtoupper($level);
-        error_log("[$timestamp] [$prefix] [WebhookHandler] $message");
+        error_log("[$timestamp] [$prefix] [WebhookHandler] " . LogRef::redact($message));
     }
 }

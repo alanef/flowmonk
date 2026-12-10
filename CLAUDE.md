@@ -185,6 +185,8 @@ Case-insensitive; addresses match exactly; a domain matches itself and its subdo
 
 Never log an email address. Name a subscriber with `LogRef` (`shared/src/LogRef.php`):
 `sub#<id>` / `lm#<listmonk id>`, or the domain where there is no id yet.
+`Logger` and `WebhookHandler::log()` also pass every line through
+`LogRef::redact()`, a safety net only: the test fails if an exercised path needs it.
 - `Logger` writes `drip-YYYY-MM-DD.log`; cron writes `cron-YYYY-MM-DD.log` and
   `licence-sync-YYYY-MM-DD.log` through `run-logged.sh`. All are pruned after
   `LOG_RETENTION_DAYS` (default 14).

@@ -9,6 +9,7 @@
 
 class LogRef
 {
+    public const ADDRESS = '/[A-Za-z0-9._%+\'-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})/';
     public static function subscriber(?int $subscriberId = null, ?int $listmonkId = null, ?string $email = null): string
     {
         $parts = [];
@@ -30,6 +31,15 @@ class LogRef
         $at = strrpos((string)$email, '@');
         $domain = $at === false ? '' : strtolower(trim(substr((string)$email, $at + 1)));
         return $domain !== '' ? $domain : 'unknown';
+    }
+
+    /**
+     * Last line of defence, applied to every log line: any email address left in
+     * the text (an API error message, say) becomes "[address at <domain>]".
+     */
+    public static function redact(string $text): string
+    {
+        return preg_replace_callback(self::ADDRESS, fn($m) => '[address at ' . strtolower($m[1]) . ']', $text) ?? $text;
     }
 
     /** Convenience for a row that carries subscriber_id / id, listmonk_id and email. */

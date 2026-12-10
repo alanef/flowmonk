@@ -29,13 +29,15 @@ function check(string $name, bool $ok): void
     echo ($ok ? 'PASS ' : 'FAIL ') . $name . "\n";
     if (!$ok) $failures++;
 }
-const ADDRESS = '/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/';
+const ADDRESS = LogRef::ADDRESS;
 
 // 1. LogRef
 check('ids give sub# and lm#', LogRef::subscriber(12, 345, 'a@example.test') === 'sub#12 lm#345');
 check('listmonk id alone gives lm#', LogRef::subscriber(null, 345, 'a@example.test') === 'lm#345');
 check('no ids gives the domain only', LogRef::subscriber(null, null, 'Someone@Mail.Example.test') === 'domain mail.example.test');
 check('no ids and no address gives unknown', LogRef::subscriber(null, null, null) === 'domain unknown');
+check('redact() keeps the domain only', LogRef::redact('API error: no such subscriber Some.One@Mail.Example.test (400)') === 'API error: no such subscriber [address at mail.example.test] (400)');
+check('redact() leaves text without an address alone', LogRef::redact('sub#3 lm#4 sent') === 'sub#3 lm#4 sent');
 check('row() reads subscriber_id, listmonk_id', LogRef::row(['subscriber_id' => '7', 'listmonk_id' => '8', 'email' => 'x@example.test']) === 'sub#7 lm#8');
 
 // 2. Drips, dunning and webhooks run end to end; every log line is checked
@@ -62,7 +64,9 @@ class FakeListmonk extends ListmonkClient
     public function delay(int $milliseconds = 100): void {}
 }
 
-$sequences = ['5065' => ['trial' => [
+$sequences = ['5065' => ['free' => [
+    ['stage' => 'free_1', 'template_id' => 21, 'delay_days' => 0, 'subject' => 'F1'],
+], 'trial' => [
     ['stage' => 'trial_1', 'template_id' => 11, 'delay_days' => 0, 'subject' => 'T1'],
     ['stage' => 'trial_2', 'template_id' => 12, 'delay_days' => 3, 'subject' => 'T2'],
 ]]];
@@ -78,6 +82,8 @@ foreach (['sends@example.test' => 6001, 'fails@example.test' => 6002] as $email 
     $sub = $db->getOrCreateSubscriber($email, $lmId);
     $db->initializeDrip((int)$sub['id'], '5065', 'trial', 'trial_1', $now);
 }
+$overdue = $db->getOrCreateSubscriber('overdue@example.test', 6003);
+$db->initializeDrip((int)$overdue['id'], '5065', 'free', 'free_1', gmdate('Y-m-d\TH:i:s\Z', time() - 40 * 86400));
 $fake = new FakeListmonk();
 (new DripProcessor($fake, new SequenceManager($sequences, ['5065' => 7]), $db, $logger, false))->processDueDrips();
 (new DripProcessor($fake, new SequenceManager($sequences, ['5065' => 7]), $db, $logger, true))->processDueDrips();
@@ -95,11 +101,13 @@ check('positive control: the fixtures were processed (drip sent, failed, reminde
 
 $log = implode('', array_map('file_get_contents', glob("$logDir/drip-*.log")));
 check('positive control: drip and dunning lines name subscribers by id',
-    preg_match('/\[sub#\d+ lm#6001\]/', $log) && preg_match('/\[sub#\d+ lm#6002\]/', $log)
+    preg_match('/\[sub#\d+ lm#6001\]/', $log) && preg_match('/\[sub#\d+ lm#6003\] Expiring product/', $log) && preg_match('/\[sub#\d+ lm#6002\]/', $log)
     && preg_match('/\[sub#\d+ lm#6101\]/', $log) && preg_match('/\[sub#\d+ lm#6102\]/', $log)
     && preg_match('/\[sub#\d+ lm#6103\]/', $log));
 preg_match_all(ADDRESS, $log, $m);
 check('no drip or dunning log line carries an address (found ' . count($m[0]) . ')', $m[0] === []);
+// The redaction net would hide a call site that logs an address; these paths must never need it
+check('no drip or dunning call site needed the redaction net', !str_contains($log, '[address at '));
 
 // Webhook: new subscriber, then an update for the same one
 require_once __DIR__ . '/../../campaign-list-builder/src/Listmonk.php';
@@ -135,13 +143,24 @@ function webhook(FakeWebhookListmonk $lm, string $type, string $email, bool $mar
 }
 $lm = new FakeWebhookListmonk();
 $r1 = webhook($lm, 'install.trial.started', 'hook@example.test');
-$lm->existing = ['id' => 7001, 'status' => 'enabled', 'name' => 'Fixture', 'attribs' => ['marketing_allowed' => true], 'lists' => [['id' => 7, 'subscription_status' => 'confirmed']]];
+$lm->existing = ['id' => 7001, 'status' => 'enabled', 'name' => 'Oldname Fixture', 'attribs' => ['marketing_allowed' => true], 'lists' => [['id' => 7, 'subscription_status' => 'confirmed']]];
 $r2 = webhook($lm, 'install.installed', 'hook@example.test', false);
 $wlog = (string)@file_get_contents($errLog);
 check('positive control: webhooks succeeded and logged the subscriber by id',
     ($r1['success'] ?? false) && ($r2['success'] ?? false) && str_contains($wlog, 'lm#7001') && str_contains($wlog, 'sub#'));
 preg_match_all(ADDRESS, $wlog, $m);
 check('no webhook log line carries an address (found ' . count($m[0]) . ')', $m[0] === []);
+check('no webhook call site needed the redaction net', !str_contains($wlog, '[address at '));
+check('a name change is logged without the names', str_contains($wlog, 'name changed') && !str_contains($wlog, 'Oldname'));
+$hookLog = new ReflectionMethod(WebhookHandler::class, 'log');
+$hookLog->setAccessible(true);
+$hookLog->invoke((new ReflectionClass(WebhookHandler::class))->newInstanceWithoutConstructor(), 'error', 'Listmonk error: stray@example.test');
+check('the webhook log redacts an address that reaches it (positive control on the net)',
+    str_contains((string)file_get_contents($errLog), '[address at example.test]') && !str_contains((string)file_get_contents($errLog), 'stray@'));
+$netLogger = new Logger("$logDir/net", 'info');
+$netLogger->error('Failed: API error (400): unknown recipient stray@example.test');
+check('the Logger redacts an address that reaches it (positive control on the net)',
+    str_contains(implode('', array_map('file_get_contents', glob("$logDir/net/drip-*.log"))), '[address at example.test]'));
 
 // 3. Sweep: every log call in the shipped code, including paths not run above
 $offenders = [];
@@ -150,7 +169,7 @@ $files = array_merge(glob(__DIR__ . '/../src/*.php'), glob(__DIR__ . '/../*.php'
 foreach ($files as $f) {
     foreach (file($f) as $i => $line) {
         if (!preg_match('/(->(debug|info|warn|warning|error)\(|\$this->log\(|error_log\()/', $line)) continue;
-        if (preg_match('/\$(email|singleEmail|to|address|recipient)\b/', $line) && !preg_match('/LogRef::|domainOf\(/', $line)) {
+        if (preg_match('/\$(email|singleEmail|to|address|recipient|name|existingName)\b|\[\'(email|name|first|last)\'\]|json_encode\(\$(data|payload|transformed|subscriber|drip|dunning|row)\b/', $line) && !preg_match('/LogRef::|domainOf\(/', $line)) {
             $offenders[] = basename($f) . ':' . ($i + 1);
         }
     }
@@ -162,20 +181,22 @@ $rdir = "$logDir/retention";
 $rlog = new Logger($rdir, 'info');
 $old = time() - 20 * 86400;
 $recent = time() - 5 * 86400;
-foreach (['drip-old.log', 'cron-old.log', 'licence-sync-old.log'] as $f) { touch("$rdir/$f", $old); }
+foreach (['drip-old.log', 'cron-old.log', 'licence-sync-old.log', 'cron.log', 'licence-sync.log'] as $f) { touch("$rdir/$f", $old); }
 foreach (['drip-new.log', 'cron-new.log', 'licence-sync-new.log', 'other-old.txt'] as $f) { touch("$rdir/$f", $f === 'other-old.txt' ? $old : $recent); }
 putenv('LOG_RETENTION_DAYS');
 check('retention defaults to 14 days', Logger::retentionDays() === 14);
 $deleted = $rlog->cleanOldLogs();
 $left = array_map('basename', glob("$rdir/*"));
 sort($left);
-check("default retention removes the three old dated logs only (deleted $deleted)",
-    $deleted === 3 && $left === ['cron-new.log', 'drip-new.log', 'licence-sync-new.log', 'other-old.txt']);
+check("default retention removes the old dated and undated logs only (deleted $deleted)",
+    $deleted === 5 && $left === ['cron-new.log', 'drip-new.log', 'licence-sync-new.log', 'other-old.txt']);
 putenv('LOG_RETENTION_DAYS=3');
 check('LOG_RETENTION_DAYS=3 is read', Logger::retentionDays() === 3);
 check('LOG_RETENTION_DAYS=3 removes the five-day-old logs too', $rlog->cleanOldLogs() === 3);
 putenv('LOG_RETENTION_DAYS=0');
-check('LOG_RETENTION_DAYS=0 falls back to the default, never deletes today', Logger::retentionDays() === 14);
+check('LOG_RETENTION_DAYS=0 falls back to the default', Logger::retentionDays() === 14);
+putenv('LOG_RETENTION_DAYS=abc');
+check('LOG_RETENTION_DAYS=abc falls back to the default, not 1 day', Logger::retentionDays() === 14);
 putenv('LOG_RETENTION_DAYS');
 
 // 5. Stdout echo: on for manual runs (even piped, as docker exec without -t is),

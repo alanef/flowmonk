@@ -37,6 +37,10 @@ require_once __DIR__ . '/src/DunningProcessor.php';
 // Parse command line arguments
 $options = getopt('', ['email:', 'dry-run', 'legacy', 'no-email']);
 $singleEmail = $options['email'] ?? null;
+if ($singleEmail !== null && filter_var($singleEmail, FILTER_VALIDATE_EMAIL) === false) {
+    fwrite(STDERR, "--email must be a single valid address\n");
+    exit(1);
+}
 $dryRun = isset($options['dry-run']) || (getenv('DRY_RUN') === 'true');
 $legacyMode = isset($options['legacy']); // Use legacy Listmonk attributes
 $noEmail = isset($options['no-email']) || (getenv('NO_EMAIL') === 'true'); // Update SQLite but skip sending

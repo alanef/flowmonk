@@ -67,7 +67,7 @@ class DripProcessor
             $nextSend = new DateTime($drip['next_send']);
             if ($nextSend < $expireBefore) {
                 $result['expired']++;
-                $this->logger->warn("[{$drip['email']}] Expiring product {$drip['product_id']} {$drip['stage']}: due {$drip['next_send']}, over $maxOverdueDays days overdue" . ($this->dryRun ? ' [DRY RUN]' : ''));
+                $this->logger->warn("[" . LogRef::row($drip) . "] Expiring product {$drip['product_id']} {$drip['stage']}: due {$drip['next_send']}, over $maxOverdueDays days overdue" . ($this->dryRun ? ' [DRY RUN]' : ''));
                 if (!$this->dryRun) {
                     $this->db->updateDrip((int)$drip['id'], ['stage' => 'expired', 'next_send' => null]);
                 }
