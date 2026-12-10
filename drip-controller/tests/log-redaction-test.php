@@ -178,11 +178,18 @@ putenv('LOG_RETENTION_DAYS=0');
 check('LOG_RETENTION_DAYS=0 falls back to the default, never deletes today', Logger::retentionDays() === 14);
 putenv('LOG_RETENTION_DAYS');
 
-// 5. Stdout echo: off when stdout is not a terminal (cron), on with LOG_STDOUT=true
+// 5. Stdout echo: on for manual runs (even piped, as docker exec without -t is),
+// off under run-logged.sh, the cron wrapper
 $child = 'require ' . var_export("$app/src/Logger.php", true) . '; (new Logger(' . var_export("$logDir/child", true) . ', "info"))->info("child line");';
 $run = fn(string $env) => (string)shell_exec($env . ' ' . escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($child) . ' | cat');
-check('no echo to stdout when it is a pipe', !str_contains($run('env -u LOG_STDOUT'), 'child line'));
-check('LOG_STDOUT=true echoes (positive control on the same path)', str_contains($run('LOG_STDOUT=true'), 'child line'));
+check('a manual run echoes to stdout, even piped', str_contains($run('env -u LOG_STDOUT'), 'child line'));
+check('LOG_STDOUT=false does not echo', !str_contains($run('LOG_STDOUT=false'), 'child line'));
+$wrapper = file_get_contents(__DIR__ . '/../run-logged.sh');
+check('the cron wrapper sets LOG_STDOUT=false on the job', (bool)preg_match('/LOG_STDOUT=false exec php/', $wrapper));
+$crontab = file_get_contents(__DIR__ . '/../entrypoint.sh') . file_get_contents(__DIR__ . '/../Dockerfile');
+preg_match_all('#\* \* \* .*#', $crontab, $cronLines);
+check('every crontab line runs through run-logged.sh (' . count($cronLines[0]) . ' lines)',
+    count($cronLines[0]) >= 3 && count(array_filter($cronLines[0], fn($l) => !str_contains($l, '/app/run-logged.sh'))) === 0);
 check('the line is still written to the log file', str_contains(implode('', array_map('file_get_contents', glob("$logDir/child/drip-*.log"))), 'child line'));
 
 exec('rm -rf ' . escapeshellarg($app) . ' ' . escapeshellarg($dir) . ' ' . escapeshellarg($logDir));

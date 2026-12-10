@@ -84,24 +84,18 @@ class Logger
         $logFile = $this->logDir . '/drip-' . date('Y-m-d') . '.log';
         file_put_contents($logFile, $line, FILE_APPEND | LOCK_EX);
 
-        // Also echo to an interactive terminal (manual docker exec runs). Under cron,
-        // stdout is redirected to a file, so echoing would write every line twice.
+        // Also echo to stdout for manual runs. run-logged.sh (cron) sets
+        // LOG_STDOUT=false: its stdout is a file, so echoing would write every line twice.
         if ($this->echoToStdout()) {
             echo $line;
         }
     }
 
-    /**
-     * Whether to echo log lines to stdout: only when it is a terminal. LOG_STDOUT=true
-     * or false overrides (for example, to see lines in `docker logs`).
-     */
+    /** Echo log lines to stdout unless LOG_STDOUT=false. */
     private function echoToStdout(): bool
     {
-        $override = getenv('LOG_STDOUT');
-        if ($override !== false && $override !== '') {
-            return filter_var($override, FILTER_VALIDATE_BOOLEAN);
-        }
-        return defined('STDOUT') && stream_isatty(STDOUT);
+        $setting = getenv('LOG_STDOUT');
+        return $setting === false || $setting === '' || filter_var($setting, FILTER_VALIDATE_BOOLEAN);
     }
 
     /** Days log files are kept: LOG_RETENTION_DAYS, default 14, at least 1. */

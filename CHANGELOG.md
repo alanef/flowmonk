@@ -13,9 +13,8 @@ All notable changes to FlowMonk are documented here, in
   webhooks (FA-33).
 - Log files are kept for `LOG_RETENTION_DAYS` days (default 14, was 30). Cron
   output now goes to dated files (`cron-YYYY-MM-DD.log`,
-  `licence-sync-YYYY-MM-DD.log`), which are pruned with the rest. Log lines are
-  echoed to stdout only on a terminal (`LOG_STDOUT=true` forces it), so cron no
-  longer writes every line twice (FA-33).
+  `licence-sync-YYYY-MM-DD.log`), which are pruned with the rest. Cron no longer
+  writes every log line twice (FA-33).
 
 ### Fixed
 - An unknown dunning stage now logs a warning instead of stopping the run with
