@@ -15,12 +15,12 @@ fi
 # Cron doesn't inherit container environment variables
 # (busybox crond also passes its own environment to jobs, so FREEMIUS_TOKEN_* reach
 # licence-sync.php without being written to this file)
-printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_|DRIP_|TRIAL_|FLOWMONK_HOLD)' > /etc/environment
+printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_|DRIP_|TRIAL_|FLOWMONK_HOLD|LOG_RETENTION_DAYS|LOG_STDOUT)' > /etc/environment
 
 # Update crontab to source environment before running
 cat > /etc/crontabs/root <<'CRON'
-*/15 * * * * . /etc/environment; php /app/drip-runner.php >> /var/log/drip/cron.log 2>&1
-15 3 * * * . /etc/environment; php /app/licence-sync.php --apply >> /var/log/drip/licence-sync.log 2>&1
+*/15 * * * * . /etc/environment; /app/run-logged.sh cron /app/drip-runner.php
+15 3 * * * . /etc/environment; /app/run-logged.sh licence-sync /app/licence-sync.php --apply
 CRON
 
 # Start cron in foreground

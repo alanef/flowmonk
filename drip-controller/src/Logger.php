@@ -1,6 +1,8 @@
 <?php
 /**
- * Logger - Simple file-based logging with daily rotation
+ * Logger - Simple file-based logging with daily files, kept LOG_RETENTION_DAYS (14).
+ *
+ * Name subscribers with LogRef, never by email address.
  */
 
 class Logger
@@ -82,19 +84,48 @@ class Logger
         $logFile = $this->logDir . '/drip-' . date('Y-m-d') . '.log';
         file_put_contents($logFile, $line, FILE_APPEND | LOCK_EX);
 
-        // Also output to stdout for Docker logging
-        echo $line;
+        // Also echo to an interactive terminal (manual docker exec runs). Under cron,
+        // stdout is redirected to a file, so echoing would write every line twice.
+        if ($this->echoToStdout()) {
+            echo $line;
+        }
     }
 
     /**
-     * Clean up old log files (keep last N days)
+     * Whether to echo log lines to stdout: only when it is a terminal. LOG_STDOUT=true
+     * or false overrides (for example, to see lines in `docker logs`).
      */
-    public function cleanOldLogs(int $keepDays = 30): int
+    private function echoToStdout(): bool
+    {
+        $override = getenv('LOG_STDOUT');
+        if ($override !== false && $override !== '') {
+            return filter_var($override, FILTER_VALIDATE_BOOLEAN);
+        }
+        return defined('STDOUT') && stream_isatty(STDOUT);
+    }
+
+    /** Days log files are kept: LOG_RETENTION_DAYS, default 14, at least 1. */
+    public static function retentionDays(): int
+    {
+        $days = (int)(getenv('LOG_RETENTION_DAYS') ?: 14);
+        return max(1, $days);
+    }
+
+    /**
+     * Delete log files older than N days (default LOG_RETENTION_DAYS): the daily
+     * drip-*.log files and the dated cron-*.log and licence-sync-*.log files that
+     * cron writes.
+     */
+    public function cleanOldLogs(?int $keepDays = null): int
     {
         $deleted = 0;
-        $cutoff = time() - ($keepDays * 86400);
+        $cutoff = time() - (($keepDays ?? self::retentionDays()) * 86400);
 
-        $files = glob($this->logDir . '/drip-*.log');
+        $files = array_merge(
+            glob($this->logDir . '/drip-*.log') ?: [],
+            glob($this->logDir . '/cron-*.log') ?: [],
+            glob($this->logDir . '/licence-sync-*.log') ?: []
+        );
         foreach ($files as $file) {
             if (filemtime($file) < $cutoff) {
                 unlink($file);

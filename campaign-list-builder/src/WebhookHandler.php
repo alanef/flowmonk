@@ -1,4 +1,7 @@
 <?php
+if (!class_exists('LogRef')) {
+    require_once __DIR__ . '/../shared/LogRef.php'; // /var/www/html/shared in the image
+}
 /**
  * Webhook Handler
  *
@@ -231,7 +234,7 @@ class WebhookHandler
         $isActive = $transformed['is_active'];
         $shouldInitDrip = $transformed['init_drip'];
 
-        $this->log('debug', "Processing subscriber: $email");
+        $this->log('debug', "Processing subscriber, domain " . LogRef::domain($email));
 
         // 1. Find or create subscriber in Listmonk (for list membership)
         $listmonkId = null;
@@ -241,7 +244,7 @@ class WebhookHandler
         if ($existing) {
             $listmonkId = $existing['id'];
             $action = 'updated';
-            $this->log('debug', "Found existing subscriber: $email (Listmonk ID: $listmonkId)");
+            $this->log('debug', "Found existing subscriber lm#$listmonkId");
 
             // FA-16: Only update Listmonk if something actually changed AND safe to update
             // Avoid updateSubscriber calls which can trigger DOI re-confirmation emails
@@ -252,7 +255,7 @@ class WebhookHandler
             // Blocklisted addresses (unsubscribed, or never confirmed and timed out of
             // dunning) act as a suppression list: a freelib opt-in must not re-add them
             if ($isFreelib && $existingStatus === 'blocklisted') {
-                $this->log('info', "[$email] Freelib opt-in for blocklisted subscriber - suppressed");
+                $this->log('info', "[" . LogRef::subscriber(null, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] Freelib opt-in for blocklisted subscriber - suppressed");
                 return [
                     'action' => 'suppressed',
                     'subscriber_id' => null,
@@ -277,12 +280,12 @@ class WebhookHandler
                 // Freemius opt-out: always blocklist
                 if ($existingStatus !== 'blocklisted') {
                     $newStatus = 'blocklisted';
-                    $this->log('info', "[$email] Freemius marketing=false, blocklisting subscriber");
+                    $this->log('info', "[" . LogRef::subscriber(null, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] Freemius marketing=false, blocklisting subscriber");
                 }
             } elseif ($newMarketingBool && !$existingMarketingBool && $existingStatus === 'blocklisted') {
                 // Freemius re-opt-in: previous attribute was false, now true → re-enable
                 $newStatus = 'enabled';
-                $this->log('info', "[$email] Freemius marketing re-opt-in, re-enabling subscriber");
+                $this->log('info', "[" . LogRef::subscriber(null, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] Freemius marketing re-opt-in, re-enabling subscriber");
             }
             // If marketing=true but previous was also true/not set, don't change status
             // This respects any Listmonk-side unsubscribe
@@ -303,7 +306,7 @@ class WebhookHandler
                         $subStatus = $this->getSubscriptionStatus($existing, $listId);
                         if ($subStatus === 'unconfirmed') {
                             $isSafeToUpdate = false;
-                            $this->log('info', "[$email] Skipping Listmonk update: DOI list + unconfirmed (would trigger re-confirmation)");
+                            $this->log('info', "[" . LogRef::subscriber(null, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] Skipping Listmonk update: DOI list + unconfirmed (would trigger re-confirmation)");
                         }
                     }
                 }
@@ -313,11 +316,11 @@ class WebhookHandler
                     if ($marketingChanged) $changes[] = "marketing_allowed: $existingMarketingBool -> $newMarketingBool";
                     if ($nameChanged) $changes[] = "name: '$existingName' -> '$name'";
                     if ($newStatus) $changes[] = "status: $existingStatus -> $newStatus";
-                    $this->log('info', "[$email] Updating Listmonk: " . implode(', ', $changes));
+                    $this->log('info', "[" . LogRef::subscriber(null, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] Updating Listmonk: " . implode(', ', $changes));
                     $this->listmonk->updateSubscriber($listmonkId, $listmonkAttribs, $name, $newStatus);
                 }
             } else {
-                $this->log('debug', "[$email] No changes detected, skipping Listmonk update");
+                $this->log('debug', "[" . LogRef::subscriber(null, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] No changes detected, skipping Listmonk update");
             }
 
             // Add to list if not already a member
@@ -332,7 +335,7 @@ class WebhookHandler
             $newMarketingBool = ($newMarketingAllowed === true || $newMarketingAllowed === 'true');
             $initialStatus = $newMarketingBool ? 'enabled' : 'blocklisted';
 
-            $this->log('info', "Creating new subscriber: $email (status: $initialStatus)");
+            $this->log('info', "Creating new subscriber, domain " . LogRef::domain($email) . " (status: $initialStatus)");
             $listIds = $listId ? [$listId] : [];
             $newSubscriber = $this->listmonk->createSubscriber($email, $name, $listmonkAttribs, $listIds, $initialStatus);
             $listmonkId = $newSubscriber['id'] ?? null;
@@ -354,7 +357,7 @@ class WebhookHandler
             $nextSend = (new DateTime('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s\Z');
 
             $this->db->initializeDrip($subscriberId, $productId, $status, $firstStage, $nextSend);
-            $this->log('info', "[$email] Initialized drip for product $productId: status=$status, stage=$firstStage");
+            $this->log('info', "[" . LogRef::subscriber($subscriberId, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] Initialized drip for product $productId: status=$status, stage=$firstStage");
         } else {
             // Just update the existing drip record with new event/status
             $existingDrip = $this->db->getDrip($subscriberId, $productId);
@@ -370,11 +373,11 @@ class WebhookHandler
                 }
 
                 $this->db->updateDrip((int)$existingDrip['id'], $updates);
-                $this->log('debug', "[$email] Updated drip for product $productId: event=$eventType");
+                $this->log('debug', "[" . LogRef::subscriber($subscriberId, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] Updated drip for product $productId: event=$eventType");
             } else {
                 // No existing drip and not initializing - create one anyway for tracking
                 $this->db->getOrCreateDrip($subscriberId, $productId, $status);
-                $this->log('debug', "[$email] Created tracking drip for product $productId (no sequence)");
+                $this->log('debug', "[" . LogRef::subscriber($subscriberId, $listmonkId !== null ? (int)$listmonkId : null, $email) . "] Created tracking drip for product $productId (no sequence)");
             }
         }
 

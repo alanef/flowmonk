@@ -6,6 +6,7 @@
  *   php drip-controller/tests/webhook-trial-status-test.php
  */
 
+require_once __DIR__ . '/../../shared/src/LogRef.php';
 require_once __DIR__ . '/../../campaign-list-builder/src/WebhookHandler.php';
 
 $failures = 0;

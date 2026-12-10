@@ -17,6 +17,8 @@
  * stays suppressed: Listmonk won't mail it and the webhook won't re-add it.
  * Every step is recorded in dunning_events for per-step conversion stats.
  */
+require_once __DIR__ . '/../shared/LogRef.php';
+
 
 class DunningProcessor
 {
@@ -82,6 +84,7 @@ class DunningProcessor
             $listId = (int)$dunning['list_id'];
             $subscriberId = (int)$dunning['subscriber_id'];
             $email = $dunning['email'];
+            $who = LogRef::row($dunning);
 
             // Check if this subscriber is confirmed on this list
             if (isset($confirmedMap[$listmonkId]) && in_array($listId, $confirmedMap[$listmonkId])) {
@@ -89,7 +92,7 @@ class DunningProcessor
                     $this->db->deleteDunning($subscriberId, $listId);
                     $this->db->recordDunningEvent($subscriberId, $listId, 'confirmed', $dunning['stage']);
                 }
-                $this->logger->info("[$email] Subscriber confirmed on list $listId - cleared dunning");
+                $this->logger->info("[$who] Subscriber confirmed on list $listId - cleared dunning");
                 $result['confirmed']++;
             }
         }
@@ -109,6 +112,7 @@ class DunningProcessor
             foreach ($subscribersWithoutDunning as $subscriber) {
                 $listmonkId = $subscriber['listmonk_id'];
                 $email = $subscriber['email'];
+                $who = LogRef::subscriber((int)$subscriber['id'], isset($subscriber['listmonk_id']) ? (int)$subscriber['listmonk_id'] : null, $email);
                 $subscriberId = (int)$subscriber['id'];
 
                 if (!$listmonkId || !isset($unconfirmedMap[$listmonkId])) {
@@ -146,7 +150,7 @@ class DunningProcessor
                 $firstStage = $noReminders ? 'dunning_quiet' : 'dunning_1';
                 $firstDate = (clone $now)->modify($noReminders ? '+' . self::DUNNING_EXPIRY_DAYS . ' days' : '+1 day');
                 $note = $held ? ' (held - no reminders)' : ($noReminders ? ' (shared inbox - no reminders)' : '');
-                $who = $held ? 'Held domain ' . HoldList::domainOf($email) . ':' : "[$email]";
+                $who = $held ? 'Held domain ' . HoldList::domainOf($email) . ':' : "[$who]"; // held lines name the domain only
 
                 if ($this->dryRun) {
                     $this->logger->info("$who [DRY-RUN] Would initiate dunning for list $unconfirmedListId$note");
@@ -205,6 +209,7 @@ class DunningProcessor
     private function checkAndClearConfirmed(array $dunning): bool
     {
         $email = $dunning['email'];
+        $who = LogRef::row($dunning);
         $listmonkId = $dunning['listmonk_id'];
         $listId = (int)$dunning['list_id'];
         $subscriberId = (int)$dunning['subscriber_id'];
@@ -222,11 +227,11 @@ class DunningProcessor
                 if (!$this->dryRun) {
                     $this->db->deleteDunning($subscriberId, $listId);
                 }
-                $this->logger->info("[$email] Subscriber confirmed on list $listId - cleared dunning");
+                $this->logger->info("[$who] Subscriber confirmed on list $listId - cleared dunning");
                 return true;
             }
         } catch (Exception $e) {
-            $this->logger->warn("[$email] Could not check confirmation status: " . $e->getMessage());
+            $this->logger->warn("[$who] Could not check confirmation status: " . $e->getMessage());
         }
 
         return false;
@@ -238,6 +243,7 @@ class DunningProcessor
     private function initiateIfUnconfirmed(array $subscriber, array $doubleOptInLists): bool
     {
         $email = $subscriber['email'];
+        $who = LogRef::subscriber((int)$subscriber['id'], isset($subscriber['listmonk_id']) ? (int)$subscriber['listmonk_id'] : null, $email);
         $listmonkId = $subscriber['listmonk_id'];
         $subscriberId = (int)$subscriber['id'];
 
@@ -273,7 +279,7 @@ class DunningProcessor
             $firstReminderDate = (clone $now)->modify('+1 day');
 
             if ($this->dryRun) {
-                $this->logger->info("[$email] [DRY-RUN] Would initiate dunning for list $unconfirmedListId");
+                $this->logger->info("[$who] [DRY-RUN] Would initiate dunning for list $unconfirmedListId");
                 return true;
             }
 
@@ -283,11 +289,11 @@ class DunningProcessor
                 'dunning_1',
                 $firstReminderDate->format('Y-m-d\TH:i:s\Z')
             );
-            $this->logger->info("[$email] Initiated dunning for list $unconfirmedListId, first reminder: " . $firstReminderDate->format('Y-m-d H:i:s'));
+            $this->logger->info("[$who] Initiated dunning for list $unconfirmedListId, first reminder: " . $firstReminderDate->format('Y-m-d H:i:s'));
             return true;
 
         } catch (Exception $e) {
-            $this->logger->warn("[$email] Could not check for dunning initiation: " . $e->getMessage());
+            $this->logger->warn("[$who] Could not check for dunning initiation: " . $e->getMessage());
         }
 
         return false;
@@ -301,6 +307,7 @@ class DunningProcessor
     private function advanceDunning(array $dunning): string
     {
         $email = $dunning['email'];
+        $who = LogRef::row($dunning);
         $listmonkId = $dunning['listmonk_id'];
         $listId = (int)$dunning['list_id'];
         $subscriberId = (int)$dunning['subscriber_id'];
@@ -308,7 +315,7 @@ class DunningProcessor
         $dunningId = (int)$dunning['id'];
 
         if (!isset(self::SCHEDULE[$currentStage])) {
-            $this->logger->warning("[$email] Unknown dunning stage: $currentStage");
+            $this->logger->warn("[$who] Unknown dunning stage: $currentStage");
             return 'skipped';
         }
 
@@ -325,7 +332,7 @@ class DunningProcessor
                         $this->db->deleteDunning($subscriberId, $listId);
                         $this->db->recordDunningEvent($subscriberId, $listId, 'blocklisted', $currentStage);
                     }
-                    $this->logger->info("[$email] Subscriber blocklisted - cleared dunning");
+                    $this->logger->info("[$who] Subscriber blocklisted - cleared dunning");
                     return 'skipped';
                 }
 
@@ -335,7 +342,7 @@ class DunningProcessor
                         $this->db->deleteDunning($subscriberId, $listId);
                         $this->db->recordDunningEvent($subscriberId, $listId, 'unsubscribed', $currentStage);
                     }
-                    $this->logger->info("[$email] Unsubscribed from list $listId - cleared dunning");
+                    $this->logger->info("[$who] Unsubscribed from list $listId - cleared dunning");
                     return 'skipped';
                 }
 
@@ -345,16 +352,16 @@ class DunningProcessor
                         $this->db->deleteDunning($subscriberId, $listId);
                         $this->db->recordDunningEvent($subscriberId, $listId, 'confirmed', $currentStage);
                     }
-                    $this->logger->info("[$email] Subscriber confirmed - cleared dunning");
+                    $this->logger->info("[$who] Subscriber confirmed - cleared dunning");
                     return 'confirmed';
                 }
             } catch (Exception $e) {
                 $errorMsg = $e->getMessage();
-                $this->logger->warn("[$email] Could not check confirmation: " . $errorMsg);
+                $this->logger->warn("[$who] Could not check confirmation: " . $errorMsg);
 
                 // If subscriber was deleted from Listmonk, clean up SQLite
                 if (stripos($errorMsg, 'not found') !== false) {
-                    $this->logger->info("[$email] Subscriber deleted from Listmonk, cleaning up dunning record");
+                    $this->logger->info("[$who] Subscriber deleted from Listmonk, cleaning up dunning record");
                     if (!$this->dryRun) {
                         $this->db->deleteDunning($subscriberId, $listId);
                         $this->db->markSubscriberDeletedByListmonkId($listmonkId);
@@ -399,7 +406,7 @@ class DunningProcessor
             ->format('Y-m-d\TH:i:s\Z');
 
         if ($this->dryRun) {
-            $this->logger->info("[$email] [DRY-RUN] Would advance to $nextStage");
+            $this->logger->info("[$who] [DRY-RUN] Would advance to $nextStage");
             return 'sent';
         }
 
@@ -408,7 +415,7 @@ class DunningProcessor
             'next_reminder' => $nextDate,
         ]);
         $this->db->recordDunningEvent($subscriberId, $listId, 'sent', $currentStage);
-        $this->logger->info("[$email] Advanced dunning to $nextStage, next: $nextDate");
+        $this->logger->info("[$who] Advanced dunning to $nextStage, next: $nextDate");
 
         return 'sent';
     }
@@ -495,21 +502,22 @@ class DunningProcessor
     private function sendDunningEmail(array $dunning, string $stage): bool
     {
         $email = $dunning['email'];
+        $who = LogRef::row($dunning);
         $listmonkId = $dunning['listmonk_id'];
 
         if (!$listmonkId) {
-            $this->logger->error("[$email] Cannot send dunning - no Listmonk ID");
+            $this->logger->error("[$who] Cannot send dunning - no Listmonk ID");
             return false;
         }
 
         if ($this->dryRun) {
-            $this->logger->info("[$email] [DRY-RUN] Would resend optin confirmation ($stage)");
+            $this->logger->info("[$who] [DRY-RUN] Would resend optin confirmation ($stage)");
             return true;
         }
 
         // No email mode - skip sending but continue with SQLite updates
         if ($this->noEmail) {
-            $this->logger->info("[$email] [NO EMAIL] Skipping optin confirmation resend ($stage)");
+            $this->logger->info("[$who] [NO EMAIL] Skipping optin confirmation resend ($stage)");
             return true; // Return true so SQLite gets updated
         }
 
@@ -517,9 +525,9 @@ class DunningProcessor
         $success = $this->client->resendOptinConfirmation($listmonkId);
 
         if ($success) {
-            $this->logger->info("[$email] Resent optin confirmation ($stage)");
+            $this->logger->info("[$who] Resent optin confirmation ($stage)");
         } else {
-            $this->logger->error("[$email] Failed to resend optin confirmation ($stage)");
+            $this->logger->error("[$who] Failed to resend optin confirmation ($stage)");
         }
 
         return $success;
@@ -535,24 +543,25 @@ class DunningProcessor
     private function expireUnconfirmedSubscriber(array $dunning): bool
     {
         $email = $dunning['email'];
+        $who = LogRef::row($dunning);
         $listmonkId = $dunning['listmonk_id'];
         $subscriberId = (int)$dunning['subscriber_id'];
         $listId = (int)$dunning['list_id'];
 
         if (!$listmonkId) {
-            $this->logger->error("[$email] Cannot blocklist - no Listmonk ID");
+            $this->logger->error("[$who] Cannot blocklist - no Listmonk ID");
             return false;
         }
 
         if ($this->dryRun) {
-            $this->logger->info("[$email] [DRY-RUN] Would blocklist (21 days unconfirmed)");
+            $this->logger->info("[$who] [DRY-RUN] Would blocklist (21 days unconfirmed)");
             return true;
         }
 
         // No email mode - leave Listmonk untouched; drop the SQLite subscriber so dunning
         // isn't re-initiated for an address that is still unconfirmed in Listmonk
         if ($this->noEmail) {
-            $this->logger->info("[$email] [NO EMAIL] Skipping Listmonk blocklist, deleting subscriber from SQLite only");
+            $this->logger->info("[$who] [NO EMAIL] Skipping Listmonk blocklist, deleting subscriber from SQLite only");
             $this->db->recordDunningEvent($subscriberId, $listId, 'expired', $dunning['stage']);
             $this->db->deleteSubscriber($subscriberId);
             return true;
@@ -560,17 +569,17 @@ class DunningProcessor
 
         try {
             if (!$this->client->blocklistSubscriber($listmonkId)) {
-                $this->logger->error("[$email] Failed to blocklist in Listmonk");
+                $this->logger->error("[$who] Failed to blocklist in Listmonk");
                 return false;
             }
         } catch (Exception $e) {
-            $this->logger->error("[$email] Failed to blocklist in Listmonk: " . $e->getMessage());
+            $this->logger->error("[$who] Failed to blocklist in Listmonk: " . $e->getMessage());
             return false;
         }
 
         $this->db->deleteDunning($subscriberId, $listId);
         $this->db->recordDunningEvent($subscriberId, $listId, 'expired', $dunning['stage']);
-        $this->logger->info("[$email] Blocklisted after 21 days unconfirmed");
+        $this->logger->info("[$who] Blocklisted after 21 days unconfirmed");
         return true;
     }
 
