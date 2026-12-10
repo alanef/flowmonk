@@ -69,7 +69,10 @@ Gate 4 re-anchors them and expires them; none is sent. The counts are kept priva
    - Leave `WEBHOOK_DRY_RUN=false`, so webhooks keep recording licences.
    - Leave `TRIAL_STEP_GRACE_HOURS`, `TRIAL_CONVERT_RECENT_DAYS` and `DRIP_*` unset; the defaults
      are 24h, 14 days, 14 days and 50 per run.
-3. **Deploy the app in Coolify** at the 1.1.0 release commit on `master`. Both services come up together. The FA-27
+3. **Deploy:** push `develop`, then `master` at the 1.1.0 release commit, which is a
+   fast-forward of `release/1.1.0`. Coolify auto-deploys `master`, so this push *is* the deploy.
+   It must not happen before steps 1 and 2. Confirm in Coolify that the deployment finished at
+   that commit. Both services come up together. The FA-27
    tables are created when they start.
 4. **Check Listmonk responds** (known: it can crash when campaign-list-builder redeploys). If it
    doesn't, restart Listmonk in Coolify.
