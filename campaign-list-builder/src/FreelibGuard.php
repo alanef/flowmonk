@@ -13,10 +13,14 @@
 
 class FreelibGuard
 {
-    // Max submissions (any outcome) from one source IP per 24 hours, across all freelib products.
-    // Opt-ins arrive from the WordPress server's IP, so shared hosts share a budget; real
-    // opt-ins are a handful per day in total, so collisions are unlikely.
-    public const IP_DAILY_LIMIT = 5;
+    // Quotas per 24 hours. Opt-ins arrive from the WordPress server's IP, so every site
+    // on a shared host shares that IP. Only accepted opt-ins count towards the per-site
+    // and per-IP quotas, so rejected submissions can't use up a genuine site's budget.
+    // Each can be overridden by env (FREELIB_SITE_DAILY_LIMIT, FREELIB_IP_DAILY_LIMIT,
+    // FREELIB_FLOOD_DAILY_LIMIT) without a release.
+    public const SITE_DAILY_LIMIT = 5;    // accepted, per IP and site URL host
+    public const IP_DAILY_LIMIT = 20;     // accepted, per IP across all sites
+    public const FLOOD_DAILY_LIMIT = 200; // any outcome, per IP; bounds our work
 
     // One accepted submission per email per product in this window; repeats are a no-op.
     public const EMAIL_WINDOW_DAYS = 30;
@@ -36,6 +40,9 @@ class FreelibGuard
     private array $disposableDomains;
     /** @var callable(string): ?array */
     private $mxLookup;
+    private int $siteLimit;
+    private int $ipLimit;
+    private int $floodLimit;
 
     /**
      * @param callable|null $mxLookup fn(string $domain): ?array — MX targets, [] for none,
@@ -46,35 +53,55 @@ class FreelibGuard
         $this->db = $db;
         $this->disposableDomains = $disposableDomains ?? self::loadDisposableDomains();
         $this->mxLookup = $mxLookup ?? [self::class, 'lookupMx'];
+        $this->siteLimit = self::envLimit('FREELIB_SITE_DAILY_LIMIT', self::SITE_DAILY_LIMIT);
+        $this->ipLimit = self::envLimit('FREELIB_IP_DAILY_LIMIT', self::IP_DAILY_LIMIT);
+        $this->floodLimit = self::envLimit('FREELIB_FLOOD_DAILY_LIMIT', self::FLOOD_DAILY_LIMIT);
+    }
+
+    /** A positive integer from env, else the default */
+    private static function envLimit(string $name, int $default): int
+    {
+        $value = getenv($name);
+        if ($value === false || !ctype_digit(trim($value)) || (int)$value < 1) {
+            return $default;
+        }
+        return (int)$value;
     }
 
     /**
      * Decide whether a submission may proceed, and record it.
      *
+     * Cheapest checks first: the flood ceiling (one indexed count), then in-memory
+     * checks, then the quota counts, then DNS. Submissions over the flood ceiling
+     * are not recorded, so a flood costs one read each and nothing else.
+     *
+     * @param string|null $siteUrl the opt-in site's URL (objects.install.url)
      * @return string 'accepted' or the rejection reason
      */
-    public function check(string $productId, string $email, string $ip, string $host): string
+    public function check(string $productId, string $email, string $ip, string $host, ?string $siteUrl = null): string
     {
         $email = strtolower(trim($email));
         $emailHash = hash('sha256', self::rateLimitKey($email));
         $ipHash = hash('sha256', $ip);
+        $since = (new DateTime('now', new DateTimeZone('UTC')))->modify('-1 day')->format('Y-m-d\TH:i:s\Z');
 
-        $outcome = $this->evaluate($productId, $email, $emailHash, $ipHash);
-        $this->db->recordFreelibSubmission($productId, $emailHash, $ipHash, $host, $outcome);
+        if ($this->db->countFreelibSubmissionsByIp($ipHash, $since) >= $this->floodLimit) {
+            return 'flood_ceiling';
+        }
+
+        $site = self::siteKey($siteUrl);
+        $siteHash = $site === null ? null : hash('sha256', $site);
+
+        $outcome = $this->evaluate($productId, $email, $emailHash, $ipHash, $site, $siteHash, $since);
+        $this->db->recordFreelibSubmission($productId, $emailHash, $ipHash, $host, $outcome, $siteHash);
 
         return $outcome;
     }
 
-    private function evaluate(string $productId, string $email, string $emailHash, string $ipHash): string
+    private function evaluate(string $productId, string $email, string $emailHash, string $ipHash, ?string $site, ?string $siteHash, string $since): string
     {
-        $now = new DateTime('now', new DateTimeZone('UTC'));
-
-        $ipSince = (clone $now)->modify('-1 day')->format('Y-m-d\TH:i:s\Z');
-        if ($this->db->countFreelibSubmissionsByIp($ipHash, $ipSince) >= self::IP_DAILY_LIMIT) {
-            return 'ip_limited';
-        }
-
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 254) {
+        // In-memory checks
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 254 || $site === null) {
             return 'invalid';
         }
 
@@ -89,9 +116,19 @@ class FreelibGuard
             return 'disposable';
         }
 
+        // Database reads
+        $now = new DateTime('now', new DateTimeZone('UTC'));
         $emailSince = (clone $now)->modify('-' . self::EMAIL_WINDOW_DAYS . ' days')->format('Y-m-d\TH:i:s\Z');
         if ($this->db->hasAcceptedFreelibSubmission($productId, $emailHash, $emailSince)) {
             return 'duplicate';
+        }
+
+        if ($this->db->countAcceptedFreelibSubmissionsByIpSite($ipHash, $siteHash, $since) >= $this->siteLimit) {
+            return 'ip_site_limited';
+        }
+
+        if ($this->db->countAcceptedFreelibSubmissionsByIp($ipHash, $since) >= $this->ipLimit) {
+            return 'ip_limited';
         }
 
         // DNS last: it is the only slow check
@@ -101,6 +138,26 @@ class FreelibGuard
         }
 
         return 'accepted';
+    }
+
+    /**
+     * Site bucket from the opt-in's site URL: '' when none was sent (older plugin
+     * builds), the lower-case host when it is an http(s) URL, null when malformed.
+     */
+    public static function siteKey(?string $siteUrl): ?string
+    {
+        $siteUrl = trim((string)$siteUrl);
+        if ($siteUrl === '') {
+            return '';
+        }
+        $parts = parse_url($siteUrl);
+        $scheme = strtolower($parts['scheme'] ?? '');
+        $host = strtolower(rtrim($parts['host'] ?? '', '.'));
+        if (!in_array($scheme, ['http', 'https'], true) || $host === '' || strlen($host) > 253
+            || !preg_match('/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/', $host) && !filter_var(trim($host, '[]'), FILTER_VALIDATE_IP)) {
+            return null;
+        }
+        return $host;
     }
 
     /**

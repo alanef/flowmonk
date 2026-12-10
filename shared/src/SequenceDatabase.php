@@ -205,6 +205,11 @@ class SequenceDatabase
         ");
         $this->db->exec("CREATE INDEX IF NOT EXISTS idx_freelib_submissions_email ON freelib_submissions(email_hash, product_id, created_at)");
         $this->db->exec("CREATE INDEX IF NOT EXISTS idx_freelib_submissions_ip ON freelib_submissions(ip_hash, created_at)");
+        // Opt-in site (objects.install.url host), hashed; null on rows from before it was kept
+        $freelibCols = array_column($this->db->query("PRAGMA table_info(freelib_submissions)")->fetchAll(), 'name');
+        if (!in_array('site_hash', $freelibCols, true)) {
+            $this->db->exec("ALTER TABLE freelib_submissions ADD COLUMN site_hash TEXT");
+        }
 
         // Dunning history: one row per dunning event, kept after the dunning record is cleared.
         // 'stage' is the subscriber_dunning stage at the time of the event, i.e. the NEXT
@@ -1524,14 +1529,14 @@ class SequenceDatabase
     /**
      * Record a freelib webhook submission and purge rows older than 60 days
      */
-    public function recordFreelibSubmission(string $productId, string $emailHash, string $ipHash, string $host, string $outcome): void
+    public function recordFreelibSubmission(string $productId, string $emailHash, string $ipHash, string $host, string $outcome, ?string $siteHash = null): void
     {
         $now = new DateTime('now', new DateTimeZone('UTC'));
         $stmt = $this->db->prepare("
-            INSERT INTO freelib_submissions (product_id, email_hash, ip_hash, host, outcome, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO freelib_submissions (product_id, email_hash, ip_hash, host, outcome, created_at, site_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         ");
-        $stmt->execute([$productId, $emailHash, $ipHash, $host, $outcome, $now->format('Y-m-d\TH:i:s\Z')]);
+        $stmt->execute([$productId, $emailHash, $ipHash, $host, $outcome, $now->format('Y-m-d\TH:i:s\Z'), $siteHash]);
 
         $cutoff = (clone $now)->modify('-60 days')->format('Y-m-d\TH:i:s\Z');
         $this->db->prepare("DELETE FROM freelib_submissions WHERE created_at < ?")->execute([$cutoff]);
@@ -1547,6 +1552,34 @@ class SequenceDatabase
             WHERE ip_hash = ? AND created_at >= ?
         ");
         $stmt->execute([$ipHash, $since]);
+        return (int)$stmt->fetchColumn();
+    }
+
+    /**
+     * Count accepted freelib submissions from an IP hash since a given time
+     */
+    public function countAcceptedFreelibSubmissionsByIp(string $ipHash, string $since): int
+    {
+        $stmt = $this->db->prepare("
+            SELECT COUNT(*) FROM freelib_submissions
+            WHERE ip_hash = ? AND outcome = 'accepted' AND created_at >= ?
+        ");
+        $stmt->execute([$ipHash, $since]);
+        return (int)$stmt->fetchColumn();
+    }
+
+    /**
+     * Count accepted freelib submissions from an IP hash and site hash since a given time.
+     * Rows from before site_hash was kept (null) count in the no-site bucket.
+     */
+    public function countAcceptedFreelibSubmissionsByIpSite(string $ipHash, ?string $siteHash, string $since): int
+    {
+        $stmt = $this->db->prepare("
+            SELECT COUNT(*) FROM freelib_submissions
+            WHERE ip_hash = ? AND COALESCE(site_hash, ?) = ? AND outcome = 'accepted' AND created_at >= ?
+        ");
+        $none = hash('sha256', '');
+        $stmt->execute([$ipHash, $none, $siteHash ?? $none, $since]);
         return (int)$stmt->fetchColumn();
     }
 

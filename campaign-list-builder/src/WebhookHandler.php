@@ -149,7 +149,8 @@ class WebhookHandler
         $user = $data['objects']['user'] ?? null;
         if ($isFreelib && !$this->dryRun) {
             // Same response for every outcome, so a scripter can't tell what was accepted
-            $outcome = $this->getFreelibGuard()->check($productId, (string)($user['email'] ?? ''), $clientIp, $host);
+            $siteUrl = $data['objects']['install']['url'] ?? null;
+            $outcome = $this->getFreelibGuard()->check($productId, (string)($user['email'] ?? ''), $clientIp, $host, is_string($siteUrl) ? $siteUrl : null);
             if ($outcome !== 'accepted') {
                 $this->log('info', "Freelib submission dropped: product=$productId, reason=$outcome, ip=$clientIp, host=$host");
                 $this->respondFreelibAccepted();
@@ -530,7 +531,7 @@ class WebhookHandler
         return HoldList::fromEnv();
     }
 
-    private function getFreelibGuard(): FreelibGuard
+    protected function getFreelibGuard(): FreelibGuard
     {
         require_once __DIR__ . '/FreelibGuard.php';
         return new FreelibGuard($this->db);
