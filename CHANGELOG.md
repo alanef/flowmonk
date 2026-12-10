@@ -6,6 +6,8 @@ All notable changes to FlowMonk are documented here, in
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-10
+
 ### Changed
 - Logs name subscribers by id (`sub#12` for FlowMonk's record, `lm#345` for
   Listmonk's), or by domain where no id exists yet, instead of by email address.

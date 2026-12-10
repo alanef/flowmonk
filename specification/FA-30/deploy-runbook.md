@@ -1,6 +1,14 @@
-# FA-27 + FA-28 + FA-30 deploy runbook
+# FlowMonk 1.1.0 deploy runbook (FA-27, FA-28, FA-30, FA-32, FA-33)
 
-Code: FlowMonk `develop` at c613bf4 or later. Production now runs image tag **4826dc5**.
+Code: FlowMonk release 1.1.0, which is `develop` with FA-32 and FA-33 merged. Production runs
+`master` at **1837502** (FA-31). That is the rollback target.
+
+- `develop` and `master` are pushed straight before Gate 2, not earlier.
+- FA-32 and FA-33 need no new env vars; their defaults apply:
+  - FA-32: `FREELIB_*_DAILY_LIMIT` 5/20/200;
+  - FA-33: `LOG_RETENTION_DAYS` 14.
+- FA-32 adds a nullable `site_hash` column to `freelib_submissions` when the app starts.
+  The rollback code names its insert columns, so it ignores that column.
 
 ## Rules for the whole runbook
 
@@ -25,7 +33,16 @@ Code: FlowMonk `develop` at c613bf4 or later. Production now runs image tag **48
 - Read-only SQL: `docker exec -i $DC sqlite3 -readonly -header -column /data/drip-config.db < FILE`
   (sqlite3 is in the image).
 
-## Gate 1: Q1, Q1b and Q1c, read-only (done 7 Dec except Q1c)
+## Gate 1: Q1, Q1b and Q1c, read-only
+
+**Done.** HOSTING DevOps ran every Gate 1 query read-only:
+- **Q1 and Q1b:** 7 Dec, about 19:54 UTC, then re-run at 7b52793.
+- **Q1c:** 10 Dec, 14:39 UTC, under DevOps's standing read role (HOSTING Manager, 10 Dec), so it
+  needed no separate go from Alan.
+
+**Q1c result: PASS.** Every due trial row is a trial_1 row more than 14 days overdue. None is
+inside the 30-minute double opt-in hold, none failed three times, and every one has a Listmonk id.
+Gate 4 re-anchors them and expires them; none is sent. The counts are kept privately.
 
     docker exec -i $DC sqlite3 -readonly -header -column /data/drip-config.db < specification/FA-30/gate1-counts.sql
 
@@ -52,7 +69,7 @@ Code: FlowMonk `develop` at c613bf4 or later. Production now runs image tag **48
    - Leave `WEBHOOK_DRY_RUN=false`, so webhooks keep recording licences.
    - Leave `TRIAL_STEP_GRACE_HOURS`, `TRIAL_CONVERT_RECENT_DAYS` and `DRIP_*` unset; the defaults
      are 24h, 14 days, 14 days and 50 per run.
-3. **Deploy the app in Coolify** at c613bf4 or later. Both services come up together. The FA-27
+3. **Deploy the app in Coolify** at the 1.1.0 release commit on `master`. Both services come up together. The FA-27
    tables are created when they start.
 4. **Check Listmonk responds** (known: it can crash when campaign-list-builder redeploys). If it
    doesn't, restart Listmonk in Coolify.
@@ -109,7 +126,7 @@ Gate 4, because the re-anchoring reads these delays.
    - FA-28 expires anything more than 14 days overdue (Q3);
    - payers are moved off trial at send time;
    - no trial step goes out more than 24h after its day.
-5. Report the first live run's summary line in `/var/log/drip` to Alan: Converted, Trial
+5. Report the first live run's summary line in `/var/log/drip/drip-YYYY-MM-DD.log` to Alan: Converted, Trial
    skipped, Trial rescheduled, Expired and Deferred.
 6. Leave `LICENCE_RECONCILE_APPLY=false` until Alan has reviewed a reconcile report. Turning on
    blocklisting is a separate go.
@@ -142,9 +159,11 @@ rows look due now but are never more than about 30 minutes overdue. Q1c separate
 
 ## Rollback
 
-1. In Coolify, set `DRY_RUN=true`, then deploy image tag **4826dc5**. Both services go back.
+1. In Coolify, set `DRY_RUN=true`, then deploy `master` at **1837502**. Both services go back.
    Check Listmonk.
-2. **Usually stop there.** The FA-27 tables and the `expired` stage don't affect the old code:
+2. **Usually stop there.** The FA-27 tables, FA-32's `site_hash` column and the `expired` stage
+   don't affect the old code. After a rollback, cron goes back to the undated `cron.log`. The
+   old code also logs addresses again, so repeat the log purge below after any rollback.
    - the old code ignores the new tables;
    - its due query needs a `next_send`, and expired rows have none;
    - converted rows (status premium) and re-anchored trial rows are valid for it.
@@ -164,3 +183,24 @@ The two backups hold customer data. Delete them once Alan confirms the first wee
 is right, or sooner on his word:
 
     docker exec $DC rm /data/drip-config.pre-gate2.db /data/drip-config.pre-convert.db
+
+## After Gate 4: log purge (FA-33), its own go
+
+Logs written before 1.1.0 name subscribers by email address, and they sit on the drip-logs
+volume. 1.1.0 stops writing addresses and prunes undated and dated logs after 14 days, so these
+files would go by themselves 14 days after the deploy. The purge removes them now. Do it after
+Alan has seen the first live run's summary line, because that line is in today's
+`drip-YYYY-MM-DD.log`, which the purge keeps.
+
+1. **On Alan's go,** delete the files from before the deploy day (`$DEPLOY_DAY` = `YYYY-MM-DD`
+   of Gate 2):
+
+       docker exec -e DEPLOY_DAY=YYYY-MM-DD $DC sh -c 'cd /var/log/drip && for f in drip-*.log; do d=${f#drip-}; d=${d%.log}; [ "$d" \< "$DEPLOY_DAY" ] && rm -f "$f"; done; rm -f cron.log licence-sync.log; ls'
+
+   Expect only files dated on or after the deploy day (`drip-*`, `cron-*`, `licence-sync-*`),
+   plus `runner.lock` and `last-run`. Tested under the image's busybox.
+2. **Copies elsewhere** are HOSTING DevOps's to find and remove: volume backups and snapshots
+   of drip-logs.
+3. **Container output:** campaign-list-builder's webhook log goes to Docker's log driver, and
+   older entries hold addresses. HOSTING DevOps sets a retention limit for it in Coolify and
+   clears the old output. This is a separate ask, through HOSTING Manager.
