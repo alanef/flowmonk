@@ -37,6 +37,10 @@ require_once __DIR__ . '/src/DunningProcessor.php';
 // Parse command line arguments
 $options = getopt('', ['email:', 'dry-run', 'legacy', 'no-email']);
 $singleEmail = $options['email'] ?? null;
+if ($singleEmail !== null && filter_var($singleEmail, FILTER_VALIDATE_EMAIL) === false) {
+    fwrite(STDERR, "--email must be a single valid address\n");
+    exit(1);
+}
 $dryRun = isset($options['dry-run']) || (getenv('DRY_RUN') === 'true');
 $legacyMode = isset($options['legacy']); // Use legacy Listmonk attributes
 $noEmail = isset($options['no-email']) || (getenv('NO_EMAIL') === 'true'); // Update SQLite but skip sending
@@ -149,13 +153,13 @@ try {
 
     // Single email mode (uses legacy method)
     if ($singleEmail) {
-        $logger->info("Processing single subscriber (legacy mode): $singleEmail");
+        $logger->info("Processing single subscriber (legacy mode), domain " . LogRef::domain($singleEmail));
         $query = "subscribers.email = '$singleEmail'";
         $response = $client->querySubscribers($query, 1, 1);
         $subscribers = $response['data']['results'] ?? [];
 
         if (empty($subscribers)) {
-            $logger->warn("Subscriber not found: $singleEmail");
+            $logger->warn("Subscriber not found, domain " . LogRef::domain($singleEmail));
             exit(1);
         }
 
@@ -239,7 +243,7 @@ try {
     updateLastRun();
 
     // Clean old logs (once per run)
-    $deleted = $logger->cleanOldLogs(30);
+    $deleted = $logger->cleanOldLogs();
     if ($deleted > 0) {
         $logger->debug("Cleaned up $deleted old log files");
     }

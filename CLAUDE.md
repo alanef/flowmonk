@@ -192,6 +192,20 @@ Case-insensitive; addresses match exactly; a domain matches itself and its subdo
 - Marketing consent for segments: Freemius consent from `freemius_users` where
   known, else the Listmonk `marketing_allowed` attribute.
 
+### Logging
+
+Never log an email address. Name a subscriber with `LogRef` (`shared/src/LogRef.php`):
+`sub#<id>` / `lm#<listmonk id>`, or the domain where there is no id yet.
+`Logger` and `WebhookHandler::log()` also pass every line through
+`LogRef::redact()`, a safety net only: the test fails if an exercised path needs it.
+- `Logger` writes `drip-YYYY-MM-DD.log`; cron writes `cron-YYYY-MM-DD.log` and
+  `licence-sync-YYYY-MM-DD.log` through `run-logged.sh`. All are pruned after
+  `LOG_RETENTION_DAYS` (default 14).
+- Lines are also echoed to stdout, except under cron (`run-logged.sh` sets
+  `LOG_STDOUT=false`), where stdout is the dated file itself.
+- Tests: `php drip-controller/tests/log-redaction-test.php` (includes a sweep
+  that fails on any log call interpolating an address variable).
+
 ## Common Mistakes to Avoid
 
 ### File Permissions
@@ -222,7 +236,7 @@ Cron jobs in Docker containers do NOT inherit environment variables.
 
 The drip-controller's `entrypoint.sh` exports env vars to `/etc/environment`. If adding new env vars that the cron job needs, ensure they're captured in the grep pattern:
 ```bash
-printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_|DRIP_|TRIAL_|FLOWMONK_HOLD)' > /etc/environment
+printenv | grep -E '^(LISTMONK_|LOG_LEVEL|DRY_RUN|DATABASE_|LICENCE_|DRIP_|TRIAL_|FLOWMONK_HOLD|LOG_RETENTION_DAYS)' > /etc/environment
 ```
 
 busybox crond also passes its own environment to jobs, so `FREEMIUS_TOKEN_*` and

@@ -22,13 +22,14 @@ COPY drip-controller/cleanup-orphans.php /app/
 COPY drip-controller/licence-sync.php /app/
 COPY drip-controller/trial-convert.php /app/
 COPY drip-controller/healthcheck.sh /app/
+COPY drip-controller/run-logged.sh /app/
 COPY drip-controller/entrypoint.sh /entrypoint.sh
 
 # Make scripts executable
-RUN chmod +x /app/healthcheck.sh /entrypoint.sh
+RUN chmod +x /app/healthcheck.sh /app/run-logged.sh /entrypoint.sh
 
 # Add cron job (every 15 minutes)
-RUN echo "*/15 * * * * php /app/drip-runner.php >> /var/log/drip/cron.log 2>&1" > /etc/crontabs/root
+RUN echo "*/15 * * * * /app/run-logged.sh cron /app/drip-runner.php" > /etc/crontabs/root
 
 # Health check
 HEALTHCHECK --interval=60s --timeout=10s --start-period=10s --retries=3 \

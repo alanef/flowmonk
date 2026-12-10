@@ -6,7 +6,26 @@ All notable changes to FlowMonk are documented here, in
 
 ## [Unreleased]
 
+### Changed
+- Logs name subscribers by id (`sub#12` for FlowMonk's record, `lm#345` for
+  Listmonk's), or by domain where no id exists yet, instead of by email address.
+  Covers the drip and dunning runs, the `drip-runner --email` option and
+  webhooks. As a safety net, any address still reaching a log line (in an API
+  error message, say) is written as `[address at <domain>]`. Name changes are
+  logged as "name changed", and the dry-run webhook no longer logs the payload
+  (FA-33).
+- Log files are kept for `LOG_RETENTION_DAYS` days (default 14, was 30). Cron
+  output now goes to dated files (`cron-YYYY-MM-DD.log`,
+  `licence-sync-YYYY-MM-DD.log`), which are pruned with the rest. Cron no longer
+  writes every log line twice. The old undated `cron.log` and
+  `licence-sync.log` are removed once they pass the limit. A non-numeric
+  `LOG_RETENTION_DAYS` falls back to 14 (FA-33).
+
 ### Fixed
+- `drip-runner --email` rejects anything that isn't a single valid address
+  instead of passing it into the Listmonk query.
+- An unknown dunning stage now logs a warning instead of stopping the run with
+  an undefined-method error.
 - Paying customers no longer get "trial ending" emails, and trial emails now go
   out on the right day (FA-30, from support ticket FULLWORKS_SUPPORT-2195). Three
   causes:
