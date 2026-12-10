@@ -92,10 +92,37 @@ Gate 4 re-anchors them and expires them; none is sent. The counts are kept priva
 7. **Open the 5065 trial sequence in the editor** and check that the "Day from start" column
    renders. /tk-verify couldn't do this check, because the editor only runs in production.
 
-## Gate 3: the sequence delays (data change in the editor)
+## Gate 3: the sequence delays (SQL by HOSTING DevOps, folded into Gate 4a)
 
 Change each trial step's delay to its gap from the previous step. Then check that the "Day from
 start" column shows the days the emails were written for.
+
+HOSTING Manager decided (10 Dec) that DevOps makes this change by SQL, in the same sitting as
+Gate 4a, on Alan's yes in DevOps's window. This is equivalent to the editor, whose save is a plain
+`UPDATE sequences SET delay_days = ...` with no cache, trigger or audit row. The runner re-reads
+`sequences` on every run.
+
+1. Read-only check first (the "before" values):
+
+       docker exec -i $DC sqlite3 -readonly -header -column /data/drip-config.db < specification/FA-30/gate3-verify.sql
+
+2. Change, in one guarded transaction:
+
+       docker exec -i $DC sqlite3 -bail /data/drip-config.db < specification/FA-30/gate3-trial-gaps.sql
+
+   The script refuses, changing nothing, unless every one of these holds:
+   - exactly the 15 trial steps below exist, all enabled, at the "Now" values;
+   - there are no other trial steps for these products;
+   - afterwards, "Day from start" (a running total by `step_order`) matches.
+
+   Success prints four `...: ok` lines and exits 0. Any `CHECK constraint failed` means it
+   refused. Stop and report; don't adapt the script.
+3. Run the read-only check again. `day_from_start` must read as in the last column below.
+
+The script was tested in the 1.1.0 image (sqlite 3.54) against fixture data: a clean run, a second
+run, one value different, a step disabled, `step_order` out of order and an extra trial step. Every
+case except the clean run refused and left the data unchanged. Rollback, if needed: run the same
+UPDATE with the old and new values swapped, or type the old values into the editor.
 
 | Product | Now (cumulative) | Set to (gaps) | Day from start should read |
 |---|---|---|---|
